@@ -771,9 +771,9 @@
         let bottomLineY = 186;
         let clefX = 44;
         let timeSigX = 78;
-        let hitZoneX = 172;
-        let hitZoneLeftPx = 42;
-        let hitZoneRightPx = 42;
+        let hitZoneX = 156;
+        let hitZoneLeftPx = 10;
+        let hitZoneRightPx = 10;
         let noteSpacingPx = 122;
 
         let colorMode = "palette";
@@ -2356,11 +2356,12 @@
             const hasTriplet = Boolean(enabledRhythms.triplet);
             if (staffW < 520) {
                 lineSpacing = Math.max(11.5, Math.min(16, staffH / 18.2));
+                const noteHeadHalfW = lineSpacing * 0.55;
                 clefX = 36;
                 timeSigX = 68;
-                hitZoneLeftPx = 30;
-                hitZoneRightPx = 30;
-                hitZoneX = 124;
+                hitZoneLeftPx = noteHeadHalfW;
+                hitZoneRightPx = noteHeadHalfW;
+                hitZoneX = 116;
                 const baseSpacing = Math.max(82, Math.min(110, (staffW - hitZoneX - 34) / 3.2));
                 if (hasSixteenth) {
                     noteSpacingPx = Math.max(152, baseSpacing);
@@ -2373,11 +2374,12 @@
             } else {
                 const minLs = isShortCanvas ? 11.5 : 16;
                 lineSpacing = Math.max(minLs, Math.min(18.5, staffH / 17.4));
+                const noteHeadHalfW = lineSpacing * 0.55;
                 clefX = isShortCanvas ? 40 : 46;
                 timeSigX = isShortCanvas ? 78 : 88;
-                hitZoneLeftPx = isShortCanvas ? 36 : 42;
-                hitZoneRightPx = isShortCanvas ? 36 : 42;
-                hitZoneX = isShortCanvas ? 148 : 172;
+                hitZoneLeftPx = noteHeadHalfW;
+                hitZoneRightPx = noteHeadHalfW;
+                hitZoneX = isShortCanvas ? 136 : 156;
                 const baseSpacing = Math.max(104, Math.min(138, (staffW - hitZoneX - 58) / 5.2));
                 if (hasSixteenth) {
                     noteSpacingPx = Math.max(200, baseSpacing);
@@ -2417,7 +2419,7 @@
             const segTopY = Math.max(8, topLineY - lineSpacing * 1.45);
             const segBottomY = Math.min(staffH - 8, bottomY + lineSpacing * 3.85);
             const segH = Math.max(40, segBottomY - segTopY);
-            const cornerR = Math.min(16, width * 0.24);
+            const cornerR = Math.min(8, width * 0.38);
 
             const hasPendingInside = isPlaying && elapsedBeats >= 0 && activeNotes.some(n => {
                 if (n.status !== "pending") return false;
@@ -2426,22 +2428,22 @@
             });
 
             let fillStyle = hasPendingInside
-                ? "rgba(34, 197, 94, 0.25)"
-                : "rgba(34, 197, 94, 0.16)";
+                ? "rgba(34, 197, 94, 0.28)"
+                : "rgba(34, 197, 94, 0.19)";
             let borderStyle = hasPendingInside
-                ? "rgba(22, 163, 74, 0.68)"
-                : "rgba(22, 163, 74, 0.45)";
+                ? "rgba(22, 163, 74, 0.72)"
+                : "rgba(22, 163, 74, 0.48)";
             let centerStyle = "rgba(22, 163, 74, 0.42)";
 
             if (hitZoneFlash) {
                 const strength = Math.max(0, 1 - hitZoneFlash.age / hitZoneFlash.maxAge);
                 if (hitZoneFlash.color === "#ef4444") {
-                    fillStyle = `rgba(239, 68, 68, ${(0.14 + 0.24 * strength).toFixed(3)})`;
-                    borderStyle = `rgba(220, 38, 38, ${(0.48 + 0.35 * strength).toFixed(3)})`;
+                    fillStyle = `rgba(239, 68, 68, ${(0.16 + 0.26 * strength).toFixed(3)})`;
+                    borderStyle = `rgba(220, 38, 38, ${(0.50 + 0.35 * strength).toFixed(3)})`;
                     centerStyle = `rgba(220, 38, 38, ${(0.38 + 0.30 * strength).toFixed(3)})`;
                 } else {
-                    fillStyle = `rgba(34, 197, 94, ${(0.20 + 0.26 * strength).toFixed(3)})`;
-                    borderStyle = `rgba(22, 163, 74, ${(0.55 + 0.35 * strength).toFixed(3)})`;
+                    fillStyle = `rgba(34, 197, 94, ${(0.22 + 0.26 * strength).toFixed(3)})`;
+                    borderStyle = `rgba(22, 163, 74, ${(0.56 + 0.34 * strength).toFixed(3)})`;
                     centerStyle = `rgba(22, 163, 74, ${(0.45 + 0.35 * strength).toFixed(3)})`;
                 }
             }
@@ -2451,17 +2453,17 @@
             context.fillStyle = fillStyle;
             context.fill();
 
-            context.lineWidth = hasPendingInside || hitZoneFlash ? 2.2 : 1.75;
+            context.lineWidth = hasPendingInside || hitZoneFlash ? 1.85 : 1.45;
             context.strokeStyle = borderStyle;
             context.stroke();
 
-            // Línia central discontínua per orientar visualment el pols exacte dins del segment
+            // Línia central discontínua fina per marcar el pols exacte dins del segment
             context.beginPath();
-            context.setLineDash([5, 5]);
-            context.lineWidth = 1.6;
+            context.setLineDash([4, 4]);
+            context.lineWidth = 1.15;
             context.strokeStyle = centerStyle;
-            context.moveTo(hitZoneX, segTopY + 8);
-            context.lineTo(hitZoneX, segBottomY - 8);
+            context.moveTo(hitZoneX, segTopY + 6);
+            context.lineTo(hitZoneX, segBottomY - 6);
             context.stroke();
             context.setLineDash([]);
             context.restore();
@@ -2573,27 +2575,25 @@
         }
 
         /**
-         * Dibuixa una clau de Sol 8vb cal·ligràfica centrada sobre la 2a línia (Sol3),
-         * utilitzant cintes vectorials de gruix variable estil partitura impresa.
+         * Dibuixa una clau de Sol 8vb cal·ligràfica (estàndard de guitarra)
+         * centrada a la 2a línia (Sol3).
          */
         function drawTrebleClef8vb(context, x, bottomY, ls) {
-            // La 2a línia (Sol3) està 1 espai (ls) per sobre de la 1a línia (bottomY)
             const gLineY = bottomY - ls;
             const px = (u) => x + u * ls;
             const py = (v) => gLineY + v * ls;
 
-            // Mostreja una cadena de corbes de Bézier cúbiques i l'omple amb gruix variable
-            const sampleCubicChain = (segments, stepsPerSeg = 22) => {
+            const sampleCubicChain = (segments, stepsPerSeg = 20) => {
                 const pts = [];
-                segments.forEach((seg, si) => {
-                    const [x0, y0, x1, y1, x2, y2, x3, y3] = seg;
-                    const start = si === 0 ? 0 : 1;
-                    for (let i = start; i <= stepsPerSeg; i++) {
-                        const t = i / stepsPerSeg;
+                segments.forEach((seg, segIdx) => {
+                    const [x0, y0, cx1, cy1, cx2, cy2, x3, y3] = seg;
+                    const startStep = segIdx === 0 ? 0 : 1;
+                    for (let s = startStep; s <= stepsPerSeg; s++) {
+                        const t = s / stepsPerSeg;
                         const mt = 1 - t;
-                        const sx = mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3;
-                        const sy = mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3;
-                        pts.push([px(sx), py(sy)]);
+                        const bx = mt * mt * mt * x0 + 3 * mt * mt * t * cx1 + 3 * mt * t * t * cx2 + t * t * t * x3;
+                        const by = mt * mt * mt * y0 + 3 * mt * mt * t * cy1 + 3 * mt * t * t * cy2 + t * t * t * y3;
+                        pts.push([px(bx), py(by)]);
                     }
                 });
                 return pts;
@@ -3419,16 +3419,29 @@
         }
 
         /**
-         * Calcula la finestra rítmica exactament alineada amb l'amplada visual
-         * del segment verd semitransparent (incloent un petit marge pel cap de la nota).
+         * Calcula la finestra rítmica exactament alineada amb el pas del cap de la nota
+         * pel segment verd, evitant qualsevol solapament entre notes ràpides consecutives.
          */
         function getNoteMicWindow(note) {
             const safeSpacing = Math.max(40, noteSpacingPx);
-            const headMarginPx = lineSpacing * 0.45;
-            return {
-                early: (hitZoneRightPx + headMarginPx) / safeSpacing,
-                late: (hitZoneLeftPx + headMarginPx) / safeSpacing
-            };
+            const noteHeadHalfW = lineSpacing * 0.55;
+            let early = (hitZoneRightPx + noteHeadHalfW) / safeSpacing;
+            let late = (hitZoneLeftPx + noteHeadHalfW) / safeSpacing;
+
+            // Garanteix que una nota ràpida (corxera, treset o semicorxera) surti abans que entri la següent
+            if (note) {
+                const idx = activeNotes.indexOf(note);
+                if (idx > 0) {
+                    const prevGap = note.beat - activeNotes[idx - 1].beat;
+                    if (prevGap > 0) early = Math.min(early, prevGap * 0.46);
+                }
+                if (idx >= 0 && idx < activeNotes.length - 1) {
+                    const nextGap = activeNotes[idx + 1].beat - note.beat;
+                    if (nextGap > 0) late = Math.min(late, nextGap * 0.46);
+                }
+            }
+
+            return { early, late };
         }
 
         /**
