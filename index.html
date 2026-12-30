@@ -2297,7 +2297,7 @@
 
                 updateProgressUI();
 
-                const endBeat = totalBeats + Math.max(0.42, (hitZoneLeftPx / Math.max(40, noteSpacingPx)) + 0.16);
+                const endBeat = totalBeats + Math.max(0.42, (hitZoneLeftPx / Math.max(40, noteSpacingPx)) + 0.16) + (micActive ? micAnalysisLatencyBeats() + 0.13 * bpm / 60 : 0);
                 if (elapsedBeats >= endBeat) {
                     finishExerciseRound();
                 }
@@ -3493,6 +3493,15 @@
                 }
             }
 
+            // Marge posterior de 130 ms, limitat pel punt mig amb la nota seguent.
+            late += 0.13 * bpm / 60;
+            if (note) {
+                const idx = activeNotes.indexOf(note);
+                if (idx >= 0 && idx < activeNotes.length - 1) {
+                    const gap = activeNotes[idx + 1].beat - note.beat;
+                    if (gap > 0) late = Math.min(late, gap * 0.48);
+                }
+            }
             return { early, late };
         }
 
@@ -3551,7 +3560,7 @@
                 ? activeNotes.filter(n => {
                     if (n.status !== "pending") return false;
                     const { early, late } = getNoteMicWindow(n);
-                    return elapsedBeats >= n.beat - early && elapsedBeats <= n.beat + late;
+                    return heardBeat >= n.beat - early && heardBeat <= n.beat + late;
                 })
                 : [];
 
@@ -3614,6 +3623,11 @@
                 triggerHitZoneFlash("#16a34a");
                 setMicReadoutFeedback(`✅ ${targetPending.name} (${Math.round(freq)} Hz)`, "hit", 480);
             } else if (semitoneErr >= 0.72) {
+                // Despres del centre, no penalitzem transitoris mentre es verifica.
+                if (heardBeat >= targetPending.beat) {
+                    wrongNoteTracker.count = 0;
+                    return;
+                }
                 // Si aquest mateix so acaba d'encertar una nota posterior dins el segment, deixem que l'anterior caduqui en sortir
                 if (matchesPrevPitch && targetPending.beat < lastEvaluatedNote.noteBeat) {
                     wrongNoteTracker.count = 0;
