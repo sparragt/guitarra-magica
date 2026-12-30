@@ -363,9 +363,6 @@
                     <span class="text-[11px] sm:text-xs font-bold text-rose-700">Ratxa:</span>
                     <span id="streakDisplay" class="text-xs sm:text-base font-bold text-rose-600">0</span>
                 </div>
-                <div id="currentNoteBadge" class="bg-amber-50 border border-amber-200 text-amber-800 rounded-full px-2.5 sm:px-3.5 py-1 sm:py-1.5 text-[11px] sm:text-sm font-bold">
-                    Preparat 🎵
-                </div>
             </div>
         </header>
 
@@ -2289,7 +2286,7 @@
 
                     if (micActive && note.status === "pending") {
                         const { late } = getNoteMicWindow(note);
-                        if (elapsedBeats - micAnalysisLatencyBeats() > note.beat + late) {
+                        if (elapsedBeats - micAnalysisLatencyBeats() > note.beat + late + Math.min(0.04 * bpm / 60, note.duration * 0.10)) {
                             markNoteError(note, null, null, true);
                         }
                     }
@@ -3493,7 +3490,7 @@
                 }
             }
 
-            // Marge posterior de 130 ms, limitat pel punt mig amb la nota seguent.
+            // Marge posterior, sense solapar la nota seguent.
             late += 0.13 * bpm / 60;
             if (note) {
                 const idx = activeNotes.indexOf(note);
@@ -3623,7 +3620,6 @@
                 triggerHitZoneFlash("#16a34a");
                 setMicReadoutFeedback(`✅ ${targetPending.name} (${Math.round(freq)} Hz)`, "hit", 480);
             } else if (semitoneErr >= 0.72) {
-                // Despres del centre, no penalitzem transitoris mentre es verifica.
                 if (heardBeat >= targetPending.beat) {
                     wrongNoteTracker.count = 0;
                     return;
