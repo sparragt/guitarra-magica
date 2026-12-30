@@ -769,9 +769,9 @@
         let staffH = 310;
         let lineSpacing = 18;
         let bottomLineY = 186;
-        let clefX = 44;
-        let timeSigX = 78;
-        let hitZoneX = 156;
+        let clefX = 46;
+        let timeSigX = 88;
+        let hitZoneX = 236;
         let hitZoneLeftPx = 10;
         let hitZoneRightPx = 10;
         let noteSpacingPx = 122;
@@ -2363,7 +2363,8 @@
                 timeSigX = 68;
                 hitZoneLeftPx = hitZoneHalfW;
                 hitZoneRightPx = hitZoneHalfW;
-                hitZoneX = 116;
+                // Separació ampliada respecte de la indicació de compàs (cap a la dreta)
+                hitZoneX = 166;
                 const baseSpacing = Math.max(82, Math.min(110, (staffW - hitZoneX - 34) / 3.2));
                 if (hasSixteenth) {
                     noteSpacingPx = Math.max(152, baseSpacing);
@@ -2383,7 +2384,8 @@
                 timeSigX = isShortCanvas ? 78 : 88;
                 hitZoneLeftPx = hitZoneHalfW;
                 hitZoneRightPx = hitZoneHalfW;
-                hitZoneX = isShortCanvas ? 136 : 156;
+                // Separació ampliada respecte de la indicació de compàs (cap a la dreta)
+                hitZoneX = isShortCanvas ? 198 : 236;
                 const baseSpacing = Math.max(104, Math.min(138, (staffW - hitZoneX - 58) / 5.2));
                 if (hasSixteenth) {
                     noteSpacingPx = Math.max(200, baseSpacing);
@@ -3706,59 +3708,9 @@
             5: { t60: 5.4, dampS: 0.41, pluckPos: 0.20, bright: 0.38, harmonicMix: 0.68, rollExp: 1.88, detuneRatio: 0.00060, attackBrightMult: 24, sustainBrightMult: 10.2, gain: 1.12, nailGain: 0.040 },
             4: { t60: 4.8, dampS: 0.38, pluckPos: 0.19, bright: 0.42, harmonicMix: 0.70, rollExp: 1.92, detuneRatio: 0.00065, attackBrightMult: 20, sustainBrightMult: 9.0,  gain: 1.06, nailGain: 0.037 },
             3: { t60: 4.2, dampS: 0.39, pluckPos: 0.18, bright: 0.39, harmonicMix: 0.74, rollExp: 2.02, detuneRatio: 0.00070, attackBrightMult: 16, sustainBrightMult: 7.4,  gain: 1.02, nailGain: 0.032 },
-            2: { t60: 3.9, dampS: 0.33, pluckPos: 0.17, bright: 0.46, harmonicMix: 0.72, rollExp: 1.96, detuneRatio: 0.00072, attackBrightMult: 15, sustainBrightMult: 6.8,  gain: 0.96, nailGain: 0.030 },
-            1: { t60: 3.5, dampS: 0.29, pluckPos: 0.16, bright: 0.52, harmonicMix: 0.70, rollExp: 1.94, detuneRatio: 0.00075, attackBrightMult: 14, sustainBrightMult: 6.2,  gain: 0.92, nailGain: 0.028 }
+            2: { t60: 3.9, dampS: 0.33, pluckPos: 0.17, bright: 0.46, harmonicMix: 0.72, rollExp: 1.96, detuneRatio: 0.00075, attackBrightMult: 14, sustainBrightMult: 6.8,  gain: 0.99, nailGain: 0.030 },
+            1: { t60: 3.6, dampS: 0.28, pluckPos: 0.16, bright: 0.52, harmonicMix: 0.70, rollExp: 1.90, detuneRatio: 0.00080, attackBrightMult: 13, sustainBrightMult: 6.2,  gain: 0.96, nailGain: 0.028 }
         };
-
-        function inferStringFromFreq(freq) {
-            if (freq < 107) return 6;
-            if (freq < 143) return 5;
-            if (freq < 190) return 4;
-            if (freq < 241) return 3;
-            if (freq < 322) return 2;
-            return 1;
-        }
-
-        function createRoomImpulse(context, duration = 0.85, decay = 2.9) {
-            const length = Math.floor(context.sampleRate * duration);
-            const impulse = context.createBuffer(2, length, context.sampleRate);
-            const preDelaySamples = Math.floor(context.sampleRate * 0.008);
-            for (let ch = 0; ch < 2; ch++) {
-                const data = impulse.getChannelData(ch);
-                let lp = 0;
-                for (let i = 0; i < length; i++) {
-                    if (i < preDelaySamples) {
-                        data[i] = 0;
-                        continue;
-                    }
-                    const t = (i - preDelaySamples) / Math.max(1, length - preDelaySamples);
-                    // Filtre passa-baixos progressiu per emular absorció natural d'una sala de fusta
-                    const coeff = 0.14 + 0.34 * (1 - t);
-                    const white = Math.random() * 2 - 1;
-                    lp += coeff * (white - lp);
-                    data[i] = lp * Math.pow(1 - t, decay) * 0.56;
-                }
-                // Primeres reflexions discretes de sala d'estudi
-                const reflections = ch === 0
-                    ? [[0.014, 0.22], [0.029, 0.14], [0.047, 0.08]]
-                    : [[0.018, 0.21], [0.034, 0.13], [0.052, 0.08]];
-                reflections.forEach(([timeSec, amp]) => {
-                    const idx = Math.floor(timeSec * context.sampleRate);
-                    if (idx < length) data[idx] += amp;
-                });
-            }
-            return impulse;
-        }
-
-        function createPluckNoiseBuffer(context) {
-            const len = Math.floor(context.sampleRate * 0.06);
-            const buf = context.createBuffer(1, len, context.sampleRate);
-            const d = buf.getChannelData(0);
-            for (let i = 0; i < len; i++) {
-                d[i] = Math.random() * 2 - 1;
-            }
-            return buf;
-        }
 
         function ensureAudioContext() {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -3767,85 +3719,90 @@
             if (!audioCtx) {
                 audioCtx = new AudioCtx();
 
-                // Compressor mestre suau per mantenir volum equilibrat sense saturació
+                // Compressor mestre suau per evitar saturació quan se solapen notes o metrònom
                 masterCompressor = audioCtx.createDynamicsCompressor();
-                masterCompressor.threshold.value = -13;
-                masterCompressor.knee.value = 18;
-                masterCompressor.ratio.value = 3.2;
-                masterCompressor.attack.value = 0.006;
-                masterCompressor.release.value = 0.14;
+                masterCompressor.threshold.setValueAtTime(-16, audioCtx.currentTime);
+                masterCompressor.knee.setValueAtTime(18, audioCtx.currentTime);
+                masterCompressor.ratio.setValueAtTime(3.2, audioCtx.currentTime);
+                masterCompressor.attack.setValueAtTime(0.006, audioCtx.currentTime);
+                masterCompressor.release.setValueAtTime(0.18, audioCtx.currentTime);
                 masterCompressor.connect(audioCtx.destination);
 
-                // Ressonància compartida de la caixa de guitarra clàssica (modes de fusta i boca)
-                const bodyIn = audioCtx.createGain();
-                bodyIn.gain.value = 1.0;
+                // Bus acústic que simula les ressonàncies d'una caixa de guitarra clàssica de fusta
+                guitarBodyBus = audioCtx.createGain();
+                guitarBodyBus.gain.value = 0.88;
 
-                const bodyHp = audioCtx.createBiquadFilter();
-                bodyHp.type = "highpass";
-                bodyHp.frequency.value = 68;
-                bodyHp.Q.value = 0.72;
+                // Cavitat principal (Helmholtz ~98 Hz) + cos de la tapa harmònica (~198 Hz)
+                const bodyAir = audioCtx.createBiquadFilter();
+                bodyAir.type = "peaking";
+                bodyAir.frequency.value = 98;
+                bodyAir.Q.value = 3.0;
+                bodyAir.gain.value = 4.2;
 
-                // Mode d'aire Helmholtz (boca de la guitarra ~100 Hz)
-                const bodyAirPeak = audioCtx.createBiquadFilter();
-                bodyAirPeak.type = "peaking";
-                bodyAirPeak.frequency.value = 102;
-                bodyAirPeak.Q.value = 2.6;
-                bodyAirPeak.gain.value = 4.6;
+                const bodyTop = audioCtx.createBiquadFilter();
+                bodyTop.type = "peaking";
+                bodyTop.frequency.value = 198;
+                bodyTop.Q.value = 2.4;
+                bodyTop.gain.value = 3.6;
 
-                // Mode principal de la tapa d'avet/cedre (~205 Hz)
-                const bodyWoodPeak = audioCtx.createBiquadFilter();
-                bodyWoodPeak.type = "peaking";
-                bodyWoodPeak.frequency.value = 205;
-                bodyWoodPeak.Q.value = 2.1;
-                bodyWoodPeak.gain.value = 3.4;
+                // Petita cavitat de calidesa mitjana (~410 Hz) per donar cos de fusta
+                const bodyWood = audioCtx.createBiquadFilter();
+                bodyWood.type = "peaking";
+                bodyWood.frequency.value = 410;
+                bodyWood.Q.value = 1.8;
+                bodyWood.gain.value = 2.0;
 
-                // Petit buit acústic natural (~420 Hz) per netedat
+                // Retall lleuger a la banda nasal (~1,35 kHz) i suavitzat sedós d'aguts
                 const bodyDip = audioCtx.createBiquadFilter();
                 bodyDip.type = "peaking";
-                bodyDip.frequency.value = 420;
-                bodyDip.Q.value = 2.0;
-                bodyDip.gain.value = -2.1;
+                bodyDip.frequency.value = 1350;
+                bodyDip.Q.value = 1.7;
+                bodyDip.gain.value = -2.4;
 
-                // Presència dels dits/ungla (~1,9 kHz)
                 const bodyPresence = audioCtx.createBiquadFilter();
-                bodyPresence.type = "peaking";
-                bodyPresence.frequency.value = 1850;
-                bodyPresence.Q.value = 1.25;
-                bodyPresence.gain.value = 1.4;
+                bodyPresence.type = "highshelf";
+                bodyPresence.frequency.value = 3600;
+                bodyPresence.gain.value = -2.2;
 
-                // Caiguda càlida de niló en aguts extrems
-                const bodyWarmth = audioCtx.createBiquadFilter();
-                bodyWarmth.type = "highshelf";
-                bodyWarmth.frequency.value = 4400;
-                bodyWarmth.gain.value = -2.6;
+                const bodyHP = audioCtx.createBiquadFilter();
+                bodyHP.type = "highpass";
+                bodyHP.frequency.value = 62;
+                bodyHP.Q.value = 0.7;
 
-                const bodyMasterGain = audioCtx.createGain();
-                bodyMasterGain.gain.value = 0.94;
-
-                bodyIn.connect(bodyHp);
-                bodyHp.connect(bodyAirPeak);
-                bodyAirPeak.connect(bodyWoodPeak);
-                bodyWoodPeak.connect(bodyDip);
+                guitarBodyBus.connect(bodyHP);
+                bodyHP.connect(bodyAir);
+                bodyAir.connect(bodyTop);
+                bodyTop.connect(bodyWood);
+                bodyWood.connect(bodyDip);
                 bodyDip.connect(bodyPresence);
-                bodyPresence.connect(bodyWarmth);
-                bodyWarmth.connect(bodyMasterGain);
-                bodyMasterGain.connect(masterCompressor);
-                guitarBodyBus = bodyIn;
+                bodyPresence.connect(masterCompressor);
 
-                // Reverberació discreta de sala d'estudi de fusta
-                reverbSend = audioCtx.createGain();
-                reverbSend.gain.value = 0.21;
-                reverbNode = audioCtx.createConvolver();
-                reverbNode.buffer = createRoomImpulse(audioCtx, 0.85, 2.9);
-                const reverbLp = audioCtx.createBiquadFilter();
-                reverbLp.type = "lowpass";
-                reverbLp.frequency.value = 3300;
-                reverbSend.connect(reverbNode);
-                reverbNode.connect(reverbLp);
-                reverbLp.connect(masterCompressor);
+                // Reverberació íntima d'estudi acústic càlid (resposta d'impuls curta)
+                try {
+                    reverbNode = audioCtx.createConvolver();
+                    reverbNode.buffer = createAcousticReverbIR(audioCtx.sampleRate, 0.78);
+                    reverbSend = audioCtx.createGain();
+                    reverbSend.gain.value = 0.14;
+                    bodyPresence.connect(reverbSend);
+                    reverbSend.connect(reverbNode);
+                    reverbNode.connect(masterCompressor);
+                } catch (_) {
+                    reverbNode = null;
+                    reverbSend = null;
+                }
 
-                bodyMasterGain.connect(reverbSend);
-                guitarPluckNoiseBuffer = createPluckNoiseBuffer(audioCtx);
+                // Buffer curt de fricció/ungla filtrada per al transitori inicial
+                const nailLen = Math.floor(audioCtx.sampleRate * 0.032);
+                guitarPluckNoiseBuffer = audioCtx.createBuffer(1, nailLen, audioCtx.sampleRate);
+                const nailData = guitarPluckNoiseBuffer.getChannelData(0);
+                let prevRand = 0;
+                for (let i = 0; i < nailLen; i++) {
+                    const env = Math.pow(1 - i / nailLen, 2.2);
+                    const raw = Math.random() * 2 - 1;
+                    // Filtrat passa-baix suau perquè soni a ungla/gemec de dit i no a soroll blanc aspre
+                    prevRand = 0.55 * prevRand + 0.45 * raw;
+                    nailData[i] = prevRand * env;
+                }
             }
 
             if (audioCtx.state === "suspended") {
@@ -3854,13 +3811,45 @@
             return audioCtx;
         }
 
+        function createAcousticReverbIR(sampleRate, durationSec) {
+            const length = Math.floor(sampleRate * durationSec);
+            const ir = audioCtx.createBuffer(2, length, sampleRate);
+            for (let ch = 0; ch < 2; ch++) {
+                const data = ir.getChannelData(ch);
+                let lp = 0;
+                for (let i = 0; i < length; i++) {
+                    const t = i / length;
+                    const fadeIn = Math.min(1, i / (sampleRate * 0.012));
+                    const decay = Math.pow(1 - t, 3.6);
+                    // Reflexions primerenques discretes d'una sala petita de fusta
+                    const early = (i === Math.floor(sampleRate * 0.017) ? 0.28 : 0) +
+                                  (i === Math.floor(sampleRate * 0.031) ? 0.19 : 0) +
+                                  (i === Math.floor(sampleRate * 0.047) ? 0.12 : 0);
+                    const white = Math.random() * 2 - 1;
+                    lp = lp * 0.70 + white * 0.30;
+                    data[i] = (lp * fadeIn * decay * 0.40) + early * (ch === 0 ? 1 : -0.82);
+                }
+            }
+            return ir;
+        }
+
+        function inferStringFromFreq(freq) {
+            if (freq < 105) return 6;
+            if (freq < 140) return 5;
+            if (freq < 185) return 4;
+            if (freq < 235) return 3;
+            if (freq < 310) return 2;
+            return 1;
+        }
+
         /**
-         * Construeix l'excitació inicial híbrida: suma d'harmònics suaus de corda
-         * pinçada (amb filtre pinta per punt de pinçament) + toc d'ungla/rovell del dit.
+         * Construeix una excitació híbrida per a Karplus-Strong combinant:
+         * 1) Forma d'ona harmònica triangular realista filtrada segons la posició de polsació (pluckPos)
+         * 2) Una dosi subtil i determinista de soroll filtrat per donar l'atac natural del dit/ungla
          */
         function buildHybridPluckExcitation(length, sr, freq, profile, seedOffset) {
             const exc = new Float32Array(length);
-            const maxHarm = Math.min(24, Math.floor((sr * 0.42) / Math.max(60, freq)));
+            const maxHarm = Math.min(22, Math.floor((sr * 0.42) / Math.max(60, freq)));
             const pluckPos = Math.max(0.08, Math.min(0.45, profile.pluckPos + seedOffset * 0.014));
             let s = ((Math.round(freq * 100) + Math.round((seedOffset + 2) * 199)) >>> 0) || 1337;
             const nextRand = () => {
@@ -3870,15 +3859,13 @@
 
             let mean = 0;
             for (let n = 0; n < length; n++) {
-                // Component tonal càlid i controlat (evita aspror metàl·lica)
                 let harmSum = 0;
                 for (let k = 1; k <= maxHarm; k++) {
-                    const comb = Math.sin(Math.PI * k * pluckPos);
-                    const roll = Math.pow(k, profile.rollExp);
-                    harmSum += (comb / roll) * Math.sin((2 * Math.PI * k * n) / length + 0.06 * k);
+                    // Coeficients de corda polsada (sin(k·pi·beta) / k^rollExp)
+                    const w = Math.sin(Math.PI * k * pluckPos) / Math.pow(k, profile.rollExp);
+                    harmSum += w * Math.sin((2 * Math.PI * k * n) / length + 0.06 * k);
                 }
 
-                // Component sorollós breu d'atac (fricció del dit i l'ungla sobre la corda)
                 const noise = nextRand();
                 const bellEnv = Math.sin((Math.PI * (n + 0.5)) / length);
                 const val = (profile.harmonicMix * harmSum * 1.48 + (1 - profile.harmonicMix) * noise * 0.50) * (0.45 + 0.55 * bellEnv);
@@ -3887,127 +3874,158 @@
             }
             mean /= Math.max(1, length);
 
-            // Suavitzat triangular lleuger i eliminació de DC per a un timbre redó de niló
-            const smooth = new Float32Array(length);
-            let peak = 0;
+            let maxAbs = 0.0001;
             for (let n = 0; n < length; n++) {
-                const a = exc[(n - 1 + length) % length] - mean;
-                const b = exc[n] - mean;
-                const c = exc[(n + 1) % length] - mean;
-                const val = 0.24 * a + 0.52 * b + 0.24 * c;
-                smooth[n] = val;
-                const absV = Math.abs(val);
-                if (absV > peak) peak = absV;
+                exc[n] -= mean;
+                const a = Math.abs(exc[n]);
+                if (a > maxAbs) maxAbs = a;
             }
-            if (peak > 1e-6) {
-                const inv = 0.88 / peak;
-                for (let n = 0; n < length; n++) {
-                    smooth[n] *= inv;
-                }
+            for (let n = 0; n < length; n++) {
+                exc[n] /= maxAbs;
             }
-            return smooth;
+            return exc;
         }
 
         /**
-         * Afegeix una polarització del waveguide Karplus-Strong amb afinació exacta
-         * mitjançant filtre passa-tot de Thiran i caiguda física depenent de freqüència.
+         * Síntesi de doble polarització de corda de guitarra (Karplus-Strong estès amb
+         * filtre passa-tot d'afinació fraccional exacte i pèrdua dependent de freqüència).
          */
-        function addWaveguideMode(out, sr, freq, profile, fret, weight, seedOffset) {
-            const period = sr / freq;
-            const s = Math.max(0.18, Math.min(0.49, profile.dampS));
-            // Retard de fase exacte a la freqüència fonamental del filtre 2 punts (1-s)x[n] + s*x[n-1]
+        function renderSingleStringPass(freq, totalSamples, sr, profile, seedOffset) {
+            const out = new Float32Array(totalSamples);
+            const period = Math.max(12, sr / freq);
+            const dampS = profile.dampS;
+            const lossAlpha = Math.pow(0.001, 1 / (profile.t60 * freq));
+
+            // Compensació exacta del retard de fase del filtre de pèrdua (1 - S + S·z^-1)
             const w0 = (2 * Math.PI * freq) / sr;
-            const num = s * Math.sin(w0);
-            const den = (1 - s) + s * Math.cos(w0);
-            const exactTauLp = Math.atan2(num, den) / w0;
+            const num = dampS * Math.sin(w0);
+            const den = (1 - dampS) + dampS * Math.cos(w0);
+            const filterPhaseDelay = Math.max(0, Math.atan2(num, den) / w0);
 
-            const L = Math.max(8, Math.floor(period - exactTauLp - 0.5));
-            const fracDelay = Math.max(0.12, Math.min(1.85, period - exactTauLp - L));
-            const eta = (1 - fracDelay) / (1 + fracDelay);
-
-            // Guany exacte de bucle perquè la nota tingui el seu sustain T60 realista
-            // (les notes trepitjades més amunt tenen un sustain lleugerament més curt)
-            const fretScale = Math.pow(0.955, Math.min(12, Math.max(0, fret)));
-            const t60 = profile.t60 * fretScale;
-            const lpMagAtF0 = Math.sqrt((1 - s) * (1 - s) + s * s + 2 * (1 - s) * s * Math.cos(w0));
-            const targetLoopGain = Math.pow(0.001, period / (t60 * sr));
-            const gLoop = Math.min(0.9994, targetLoopGain / Math.max(0.75, lpMagAtF0));
-
-            const exc = buildHybridPluckExcitation(L, sr, freq, profile, seedOffset);
-            const delayBuf = new Float32Array(L);
-            for (let i = 0; i < L; i++) {
-                delayBuf[i] = exc[i];
+            const idealDelay = period - filterPhaseDelay;
+            let N = Math.max(8, Math.floor(idealDelay - 0.1));
+            let frac = idealDelay - N;
+            if (frac < 0.08) {
+                N = Math.max(8, N - 1);
+                frac += 1;
             }
+
+            // Coeficient del filtre all-pass de 1r ordre: H(z) = (ap + z^-1) / (1 + ap·z^-1)
+            const ap = (1 - frac) / (1 + frac);
+
+            const initNoise = buildHybridPluckExcitation(N, sr, freq, profile, seedOffset);
+            const buf = new Float32Array(N);
+
+            // Suavitzat inicial d'excitació segons la brillantor de la corda
+            let lpInit = 0;
+            const initMix = 0.25 + profile.bright * 0.50;
+            for (let i = 0; i < N; i++) {
+                lpInit = (1 - initMix) * lpInit + initMix * initNoise[i];
+                buf[i] = lpInit;
+            }
+
+            // Elimina qualsevol component de corrent continu (DC offset)
+            let mean = 0;
+            for (let i = 0; i < N; i++) mean += buf[i];
+            mean /= N;
+            let peakInit = 0.0001;
+            for (let i = 0; i < N; i++) {
+                buf[i] -= mean;
+                const a = Math.abs(buf[i]);
+                if (a > peakInit) peakInit = a;
+            }
+            for (let i = 0; i < N; i++) buf[i] /= peakInit;
 
             let idx = 0;
-            let prevLp = 0;
-            let apPrevIn = 0;
-            let apPrevOut = 0;
-            const totalSamples = out.length;
-            const fadeOutSamples = Math.floor(sr * 0.042);
+            let prev = buf[N - 1];
+            let apState = 0;
+            let dcX = 0;
+            let dcY = 0;
 
             for (let n = 0; n < totalSamples; n++) {
-                const raw = delayBuf[idx];
-                // Filtre passa-baixos de pèrdua d'aguts (suavitza els harmònics gradualment)
-                const lp = (1 - s) * raw + s * prevLp;
-                prevLp = lp;
+                const curr = buf[idx];
+                // Petit filtre bloquejador de DC a la sortida per mantenir l'ona centrada
+                dcY = curr - dcX + 0.996 * dcY;
+                dcX = curr;
+                out[n] = dcY;
 
-                // Filtre passa-tot de Thiran (afinació sub-mostra exacta)
-                const ap = eta * lp + apPrevIn - eta * apPrevOut;
-                apPrevIn = lp;
-                apPrevOut = ap;
+                // Filtre passa-baix de pèrdua d'alta freqüència
+                const lpOut = lossAlpha * ((1 - dampS) * curr + dampS * prev);
+                prev = curr;
 
-                delayBuf[idx] = ap * gLoop;
+                // Filtre all-pass per a afinació exacta sense desafinacions en aguts
+                const apOut = ap * lpOut + apState;
+                apState = lpOut - ap * apOut;
+                buf[idx] = apOut;
+
                 idx++;
-                if (idx >= L) idx = 0;
-
-                let sample = raw * weight;
-                if (n >= totalSamples - fadeOutSamples) {
-                    sample *= (totalSamples - n) / fadeOutSamples;
-                }
-                out[n] += sample;
+                if (idx >= N) idx = 0;
             }
+
+            return out;
         }
 
         /**
-         * Genera i guarda en memòria cau (cache) el buffer d'àudio de dues polaritzacions
-         * per a cada corda i nota de la guitarra clàssica.
+         * Genera i guarda en memòria cau un buffer de guitarra amb dues polaritzacions
+         * (vertical + horitzontal) lleugerament desafinades per donar la calidesa real
+         * d'una corda de niló vibrada a l'aire o premuda sobre el diapasó.
          */
-        function getGuitarPluckBuffer(freq, stringNum, fret = 0) {
+        function getGuitarPluckBuffer(freq, sNum = 1, fret = 0) {
             if (!audioCtx || !freq || freq <= 0) return null;
-            const sNum = stringNum && GUITAR_STRING_PROFILES[stringNum] ? stringNum : inferStringFromFreq(freq);
             const cacheKey = `${Math.round(freq * 100)}_${sNum}_${fret}_${audioCtx.sampleRate}`;
             if (guitarBufferCache.has(cacheKey)) {
                 return guitarBufferCache.get(cacheKey);
             }
 
-            const profile = GUITAR_STRING_PROFILES[sNum];
             const sr = audioCtx.sampleRate;
-            const durationSec = Math.max(2.3, Math.min(3.4, profile.t60 * 0.62));
+            const baseProfile = GUITAR_STRING_PROFILES[sNum] || GUITAR_STRING_PROFILES[1];
+            // Les notes premudes a trasts més alts sonen una mica més curtes i definides
+            const fretScale = Math.pow(0.955, Math.max(0, fret));
+            const profile = {
+                ...baseProfile,
+                t60: baseProfile.t60 * fretScale,
+                bright: Math.max(0.26, Math.min(0.62, baseProfile.bright - fret * 0.01))
+            };
+
+            const durationSec = Math.min(4.2, Math.max(2.3, profile.t60 * 0.72));
             const totalSamples = Math.floor(sr * durationSec);
-            const out = new Float32Array(totalSamples);
 
-            // Dues polaritzacions ortogonals lleugerament desafinades (vertical/horitzontal)
-            // produeixen el batiment càlid i orgànic característic d'una corda real
-            addWaveguideMode(out, sr, freq, profile, fret, 0.72, -0.35);
-            addWaveguideMode(out, sr, freq * (1 + profile.detuneRatio), profile, fret, 0.28, 0.42);
-
-            // Normalització i neteja de possible DC
-            let peak = 0;
-            let dc = 0;
-            for (let i = 0; i < totalSamples; i++) {
-                dc += out[i];
-                const absV = Math.abs(out[i]);
-                if (absV > peak) peak = absV;
-            }
-            dc /= totalSamples;
-            const gainScale = peak > 1e-5 ? (0.86 / peak) : 1;
-            for (let i = 0; i < totalSamples; i++) {
-                out[i] = (out[i] - dc) * gainScale;
-            }
+            const passA = renderSingleStringPass(freq, totalSamples, sr, profile, 0);
+            const passB = renderSingleStringPass(
+                freq * (1 + profile.detuneRatio),
+                totalSamples,
+                sr,
+                { ...profile, t60: profile.t60 * 0.88, pluckPos: Math.min(0.45, profile.pluckPos + 0.04) },
+                1
+            );
 
             const audioBuffer = audioCtx.createBuffer(1, totalSamples, sr);
-            audioBuffer.copyToChannel(out, 0);
+            const out = audioBuffer.getChannelData(0);
+
+            let maxAbs = 0.0001;
+            const attackSamples = Math.max(24, Math.floor(sr * 0.0022));
+            for (let n = 0; n < totalSamples; n++) {
+                // Blend de les dues polaritzacions (evita so fred o robòtic)
+                let val = 0.74 * passA[n] + 0.26 * passB[n];
+                // Rampa inicial molt breu per evitar clics secs en començar
+                if (n < attackSamples) {
+                    val *= n / attackSamples;
+                }
+                out[n] = val;
+                const a = Math.abs(val);
+                if (a > maxAbs) maxAbs = a;
+            }
+
+            // Normalització segura amb marge per al filtre de caixa i compressor
+            const norm = 0.86 / maxAbs;
+            for (let n = 0; n < totalSamples; n++) {
+                out[n] *= norm;
+            }
+
+            if (guitarBufferCache.size > 48) {
+                const firstKey = guitarBufferCache.keys().next().value;
+                guitarBufferCache.delete(firstKey);
+            }
             guitarBufferCache.set(cacheKey, audioBuffer);
             return audioBuffer;
         }
@@ -4028,21 +4046,20 @@
 
             const now = context.currentTime;
 
-            // Apagament realista si la mateixa corda torna a sonar (efecte de trepitjar/repinçar)
+            // Apagament realista si la mateixa corda torna a sonar abans que acabi la nota anterior
             const prevVoice = activeVoicesByString.get(sNum);
             if (prevVoice) {
                 try {
                     prevVoice.env.gain.cancelScheduledValues(now);
-                    prevVoice.env.gain.setValueAtTime(Math.max(0.0001, prevVoice.env.gain.value), now);
                     prevVoice.env.gain.setTargetAtTime(0.0001, now, 0.006);
-                    prevVoice.src.stop(now + 0.045);
+                    prevVoice.src.stop(now + 0.04);
                 } catch (_) {}
             }
 
             const src = context.createBufferSource();
             src.buffer = buffer;
 
-            // Filtre dinàmic de brillantor: atac obert que es torna dolç a mesura que vibra la corda
+            // Filtre dinàmic de brillantor: comença més obert en l'atac i madura ràpidament cap a calidesa
             const toneFilter = context.createBiquadFilter();
             toneFilter.type = "lowpass";
             const attackCutoff = Math.min(9200, freq * (profile.attackBrightMult || 18));
@@ -4056,11 +4073,10 @@
             env.gain.setValueAtTime(0.0001, now);
             env.gain.linearRampToValueAtTime(peakGain, now + 0.004);
 
-            // Deixa sonar la cua natural més enllà del temps de la nota per a un legato agradable
-            const playDuration = Math.max(0.55, Math.min(buffer.duration - 0.05, Math.max(duration * 1.48, 0.95)));
-            const releaseStart = Math.max(now + 0.09, now + playDuration - 0.34);
-            env.gain.setValueAtTime(peakGain * 0.92, now + 0.08);
-            env.gain.setTargetAtTime(0.0001, releaseStart, 0.14);
+            const playDuration = Math.max(0.50, Math.min(buffer.duration - 0.05, Math.max(duration * 1.45, 0.90)));
+            const releaseStart = Math.max(now + 0.08, now + playDuration - 0.30);
+            env.gain.setValueAtTime(peakGain * 0.92, now + 0.07);
+            env.gain.setTargetAtTime(0.0001, releaseStart, 0.13);
 
             src.connect(toneFilter);
             toneFilter.connect(env);
@@ -4076,7 +4092,7 @@
             src.start(now);
             src.stop(now + playDuration + 0.18);
 
-            // Micro-clic acústic d'ungla/rovell del dit sobre la corda
+            // Toc subtil de dit/ungla sobre la corda en l'instant inicial
             if (guitarPluckNoiseBuffer) {
                 const nailSrc = context.createBufferSource();
                 nailSrc.buffer = guitarPluckNoiseBuffer;
@@ -4100,9 +4116,6 @@
             }
         }
 
-        /**
-         * Metrònom estil bloc de fusta (woodblock) nítid però curt perquè no tapi la guitarra.
-         */
         function playMetronomeClick(isStrong = false) {
             const context = ensureAudioContext();
             if (!context) return;
@@ -4127,32 +4140,28 @@
             osc.connect(bp);
             bp.connect(gain);
             gain.connect(masterCompressor || context.destination);
+
             osc.start(now);
             osc.stop(now + 0.065);
         }
 
         // =========================================================================
-        // 11. MODAL D'AVISOS, RESUM FINAL I SUPORT PWA (INSTAL·LACIÓ + OFFLINE)
+        // 11. SUPORT PWA (SERVICE WORKER, INSTAL·LACIÓ I GENERADOR ?pwa=1)
         // =========================================================================
         function isIosDevice() {
-            return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+            const ua = window.navigator.userAgent || "";
+            return /iPad|iPhone|iPod/.test(ua) || (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
         }
 
         function updateInstallPwaUI() {
             const btn = document.getElementById("installPwaBtn");
             if (!btn) return;
-            const standalone = isStandaloneApp();
-            const canShowInstall = !standalone && (Boolean(deferredInstallPrompt) || isIosDevice());
+            const isTopWindow = window.self === window.top;
+            const canShowInstall = isTopWindow && !isStandaloneApp() && (Boolean(deferredInstallPrompt) || isIosDevice());
             btn.classList.toggle("hidden", !canShowInstall);
         }
 
         async function installPwaApp() {
-            if (isStandaloneApp()) {
-                showToast("✅ L'app ja està instal·lada!");
-                return;
-            }
-
             if (deferredInstallPrompt) {
                 try {
                     deferredInstallPrompt.prompt();
@@ -4162,58 +4171,71 @@
                         updateInstallPwaUI();
                     }
                 } catch (err) {
-                    console.warn("Error obrint el diàleg d'instal·lació:", err);
+                    console.warn("No s'ha pogut mostrar la instal·lació PWA:", err);
                 }
                 return;
             }
 
-            if (isIosDevice()) {
+            if (isIosDevice() && !isStandaloneApp()) {
                 showModal(
-                    "📲 Instal·lar a l'iPhone o iPad",
-                    "Per afegir Guitarra Màgica com una aplicació a pantalla completa (sense barres de Safari i funcional fora de línia):\n\n1. Toca el botó Compartir (quadrat amb fletxa cap amunt) a Safari.\n2. Llisca avall i toca «Afegir a la pantalla d'inici».\n3. Prem «Afegir» i obre l'app des de la nova icona."
+                    "Instal·lar Guitarra Màgica a iPhone/iPad",
+                    "1. Obre aquesta pàgina amb Safari.\n2. Toca el botó Compartir (quadrat amb fletxa cap amunt).\n3. Tria «Afegir a la pantalla d'inici».\n4. Toca «Afegir» i ja la tindràs com una app a pantalla completa i fora de línia!"
                 );
-                return;
             }
-
-            showModal(
-                "📲 Instal·lar Guitarra Màgica",
-                "Per instal·lar l'app al dispositiu:\n\n• Android (Chrome): obre el menú (⋮) i toca «Instal·lar aplicació» o «Afegir a la pantalla d'inici».\n• Ordinador (Chrome/Edge): prem la icona d'instal·lació a la dreta de la barra d'adreces."
-            );
         }
 
-        // --- Creador integrat del paquet PWA (només accessible amb ?pwa=1) ---
-        function getPwaIconSvgMarkup(size = 512, maskable = false) {
-            const bg = maskable
-                ? `<rect width="512" height="512" fill="url(#bg)"/>`
-                : `<rect width="512" height="512" rx="112" fill="url(#bg)"/>`;
-            const innerScale = maskable ? 0.72 : 0.84;
-            const offset = (512 - 512 * innerScale) / 2;
+        function initPwaSupport() {
+            updateInstallPwaUI();
 
-            return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
+            // Registra el Service Worker quan la pàgina corre sota HTTPS / localhost fora d'iframe
+            const isTopWindow = window.self === window.top;
+            if ("serviceWorker" in navigator && window.isSecureContext && isTopWindow) {
+                navigator.serviceWorker.register("./sw.js", { scope: "./" })
+                    .then((reg) => {
+                        // Quan hi ha una versió nova (p. ex. puges un nou index.html), activa-la automàticament
+                        reg.addEventListener("updatefound", () => {
+                            const newWorker = reg.installing;
+                            if (!newWorker) return;
+                            newWorker.addEventListener("statechange", () => {
+                                if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+                                    showToast("🔄 Nova versió disponible. S'actualitzarà en recarregar.");
+                                }
+                            });
+                        });
+                    })
+                    .catch((err) => {
+                        console.warn("Service Worker no registrat:", err);
+                    });
+            }
+
+            // Assistent discret per descarregar els fitxers PWA amb ?pwa=1 (per publicar a GitHub Pages)
+            const params = new URLSearchParams(window.location.search);
+            if (params.get("pwa") === "1") {
+                setTimeout(openPwaAssetsModal, 250);
+            }
+        }
+
+        function getPwaIconSvgMarkup() {
+            return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#34d399"/>
-      <stop offset="55%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#14b8a6"/>
     </linearGradient>
-    <linearGradient id="wood" x1="20" y1="30" x2="44" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#fce09b"/>
+    <linearGradient id="classicalWoodGrad" x1="20" y1="30" x2="44" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f9d88c"/>
       <stop offset="55%" stop-color="#e39d42"/>
-      <stop offset="100%" stop-color="#b4631e"/>
+      <stop offset="100%" stop-color="#bd6e22"/>
     </linearGradient>
-    <linearGradient id="rim" x1="19" y1="30" x2="45" y2="59" gradientUnits="userSpaceOnUse">
+    <linearGradient id="classicalRimGrad" x1="19" y1="30" x2="45" y2="59" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#6e3618"/>
-      <stop offset="100%" stop-color="#3d1909"/>
+      <stop offset="100%" stop-color="#431d0c"/>
     </linearGradient>
-    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="1.8" stdDeviation="1.4" flood-color="#064e3b" flood-opacity="0.35"/>
-    </filter>
   </defs>
-  ${bg}
-  <circle cx="256" cy="256" r="218" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="6"/>
-  <g transform="translate(${offset.toFixed(1)}, ${offset.toFixed(1)}) scale(${(innerScale * 8).toFixed(4)})" filter="url(#shadow)">
+  <rect width="512" height="512" rx="108" fill="url(#bgGrad)"/>
+  <g transform="translate(36 36) scale(6.875)" fill="none">
     <g transform="rotate(40 32 32)">
-      <g stroke="#e6cca0" stroke-width="1.25" stroke-linecap="round">
+      <g stroke="#d6b888" stroke-width="1.2" stroke-linecap="round">
         <line x1="26.5" y1="6.8" x2="28.6" y2="6.8"/>
         <line x1="26.5" y1="9.3" x2="28.6" y2="9.3"/>
         <line x1="26.5" y1="11.8" x2="28.6" y2="11.8"/>
@@ -4232,9 +4254,9 @@
       <rect x="28.0" y="4.2" width="8.0" height="10.0" rx="1.3" fill="#6b3416" stroke="#3b1a0a" stroke-width="1.1"/>
       <rect x="29.6" y="5.9" width="1.55" height="6.3" rx="0.75" fill="#231007"/>
       <rect x="32.85" y="5.9" width="1.55" height="6.3" rx="0.75" fill="#231007"/>
-      <path d="M 32 30.8 C 37.8 30.8 41.5 32.8 41.5 36.2 C 41.5 38.8 38.6 39.7 38.6 41.6 C 38.6 43.6 44.6 45.2 44.6 50.0 C 44.6 55.2 40.0 58.4 32 58.4 C 24.0 58.4 19.4 55.2 19.4 50.0 C 19.4 45.2 25.4 43.6 25.4 41.6 C 25.4 39.7 22.5 38.8 22.5 36.2 C 22.5 32.8 26.2 30.8 32 30.8 Z" fill="url(#wood)" stroke="url(#rim)" stroke-width="1.9" stroke-linejoin="round"/>
-      <path d="M 24.6 35.8 C 24.7 33.8 26.6 32.6 29.0 32.3" stroke="#fff7e6" stroke-width="1.1" stroke-linecap="round" opacity="0.48"/>
-      <path d="M 21.8 49.6 C 21.9 46.6 23.6 45.0 25.2 44.3" stroke="#fff7e6" stroke-width="1.2" stroke-linecap="round" opacity="0.42"/>
+      <path d="M 32 30.8 C 37.8 30.8 41.5 32.8 41.5 36.2 C 41.5 38.8 38.6 39.7 38.6 41.6 C 38.6 43.6 44.6 45.2 44.6 50.0 C 44.6 55.2 40.0 58.4 32 58.4 C 24.0 58.4 19.4 55.2 19.4 50.0 C 19.4 45.2 25.4 43.6 25.4 41.6 C 25.4 39.7 22.5 38.8 22.5 36.2 C 22.5 32.8 26.2 30.8 32 30.8 Z" fill="url(#classicalWoodGrad)" stroke="url(#classicalRimGrad)" stroke-width="1.9" stroke-linejoin="round"/>
+      <path d="M 24.6 35.8 C 24.7 33.8 26.6 32.6 29.0 32.3" stroke="#fff7e6" stroke-width="1.1" stroke-linecap="round" opacity="0.45"/>
+      <path d="M 21.8 49.6 C 21.9 46.6 23.6 45.0 25.2 44.3" stroke="#fff7e6" stroke-width="1.2" stroke-linecap="round" opacity="0.38"/>
       <circle cx="32" cy="39.8" r="5.9" stroke="#7c3a14" stroke-width="0.9"/>
       <circle cx="32" cy="39.8" r="5.1" stroke="#fef3c7" stroke-width="1.15" stroke-dasharray="1.6 1.1"/>
       <circle cx="32" cy="39.8" r="4.1" fill="#261108" stroke="#4a220e" stroke-width="0.8"/>
@@ -4284,7 +4306,7 @@
             }, null, 2);
         }
 
-        function getPwaServiceWorkerCode() {
+        function getPwaSwJs() {
             return `const CACHE_NAME = "guitarra-magica-pwa-v1";
 const CORE_ASSETS = [
     "./",
@@ -4372,7 +4394,7 @@ self.addEventListener("fetch", (event) => {
 `;
         }
 
-        function downloadBlobFile(filename, blob) {
+        function triggerBlobDownload(blob, filename) {
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
@@ -4380,12 +4402,12 @@ self.addEventListener("fetch", (event) => {
             document.body.appendChild(a);
             a.click();
             a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            setTimeout(() => URL.revokeObjectURL(url), 1200);
         }
 
-        function renderPwaIconPngBlob(size, maskable = false) {
+        function renderIconPngBlob(size, squareBg = false) {
             return new Promise((resolve, reject) => {
-                const svg = getPwaIconSvgMarkup(size, maskable);
+                const svg = getPwaIconSvgMarkup();
                 const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
                 const url = URL.createObjectURL(svgBlob);
                 const img = new Image();
@@ -4394,6 +4416,14 @@ self.addEventListener("fetch", (event) => {
                     canvas.width = size;
                     canvas.height = size;
                     const c = canvas.getContext("2d");
+                    if (squareBg) {
+                        // Fons quadrat complet per a apple-touch-icon (iOS hi aplica la seva pròpia màscara)
+                        const grad = c.createLinearGradient(0, 0, size, size);
+                        grad.addColorStop(0, "#34d399");
+                        grad.addColorStop(1, "#14b8a6");
+                        c.fillStyle = grad;
+                        c.fillRect(0, 0, size, size);
+                    }
                     c.drawImage(img, 0, 0, size, size);
                     URL.revokeObjectURL(url);
                     canvas.toBlob((blob) => {
@@ -4401,49 +4431,48 @@ self.addEventListener("fetch", (event) => {
                         else reject(new Error("No s'ha pogut generar el PNG."));
                     }, "image/png");
                 };
-                img.onerror = (err) => {
+                img.onerror = () => {
                     URL.revokeObjectURL(url);
-                    reject(err);
+                    reject(new Error("No s'ha pogut carregar la icona SVG."));
                 };
                 img.src = url;
             });
         }
 
-        async function downloadPwaAsset(filename) {
+        async function downloadPwaAsset(assetId) {
             try {
-                if (filename === "manifest.json") {
-                    downloadBlobFile(filename, new Blob([getPwaManifestJson()], { type: "application/manifest+json;charset=utf-8" }));
-                } else if (filename === "sw.js") {
-                    downloadBlobFile(filename, new Blob([getPwaServiceWorkerCode()], { type: "text/javascript;charset=utf-8" }));
-                } else if (filename === "icon.svg") {
-                    downloadBlobFile(filename, new Blob([getPwaIconSvgMarkup(512, false)], { type: "image/svg+xml;charset=utf-8" }));
-                } else if (filename === "icon-192.png") {
-                    const blob = await renderPwaIconPngBlob(192, true);
-                    downloadBlobFile(filename, blob);
-                } else if (filename === "icon-512.png") {
-                    const blob = await renderPwaIconPngBlob(512, true);
-                    downloadBlobFile(filename, blob);
-                } else if (filename === "apple-touch-icon.png") {
-                    const blob = await renderPwaIconPngBlob(180, true);
-                    downloadBlobFile(filename, blob);
+                if (assetId === "manifest") {
+                    triggerBlobDownload(new Blob([getPwaManifestJson()], { type: "application/manifest+json;charset=utf-8" }), "manifest.json");
+                } else if (assetId === "sw") {
+                    triggerBlobDownload(new Blob([getPwaSwJs()], { type: "application/javascript;charset=utf-8" }), "sw.js");
+                } else if (assetId === "svg") {
+                    triggerBlobDownload(new Blob([getPwaIconSvgMarkup()], { type: "image/svg+xml;charset=utf-8" }), "icon.svg");
+                } else if (assetId === "png192") {
+                    const blob = await renderIconPngBlob(192, false);
+                    triggerBlobDownload(blob, "icon-192.png");
+                } else if (assetId === "png512") {
+                    const blob = await renderIconPngBlob(512, false);
+                    triggerBlobDownload(blob, "icon-512.png");
+                } else if (assetId === "apple") {
+                    const blob = await renderIconPngBlob(180, true);
+                    triggerBlobDownload(blob, "apple-touch-icon.png");
+                } else if (assetId === "all") {
+                    const ids = ["manifest", "sw", "svg", "png192", "png512", "apple"];
+                    for (const id of ids) {
+                        await downloadPwaAsset(id);
+                        await new Promise(r => setTimeout(r, 260));
+                    }
+                    showToast("📦 6 fitxers PWA descarregats!");
+                    return;
                 }
-                showToast(`⬇ Descarregat: ${filename}`);
+                showToast("✅ Fitxer descarregat.");
             } catch (err) {
-                console.warn("Error generant fitxer PWA:", err);
-                showToast(`⚠️ Error generant ${filename}`);
+                console.warn("Error descarregant fitxer PWA:", err);
+                showToast("⚠️ Error generant el fitxer.");
             }
         }
 
-        async function downloadAllPwaAssets() {
-            const files = ["manifest.json", "sw.js", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
-            for (const f of files) {
-                await downloadPwaAsset(f);
-                await new Promise(r => setTimeout(r, 260));
-            }
-            showToast("✅ Tots els 6 fitxers PWA descarregats!");
-        }
-
-        function openPwaPackModal() {
+        function openPwaAssetsModal() {
             const modal = document.getElementById("messageModal");
             const titleEl = document.getElementById("modalTitle");
             const msgEl = document.getElementById("modalMessage");
@@ -4452,59 +4481,34 @@ self.addEventListener("fetch", (event) => {
             if (!modal || !titleEl || !msgEl || !actionsEl) return;
 
             titleEl.textContent = "📦 Fitxers PWA per a GitHub Pages";
-            msgEl.textContent = "Descarrega aquests 6 fitxers i puja'ls a la mateixa carpeta que index.html al teu repositori de GitHub. (Els alumnes mai no veuran aquesta finestra.)";
+            msgEl.textContent = "Descarrega aquests 6 fitxers i puja'ls al teu repositori de GitHub juntament amb index.html perquè Guitarra Màgica es pugui instal·lar com una app i funcioni fora de línia.";
             if (statsEl) {
                 statsEl.innerHTML = "";
                 statsEl.classList.add("hidden");
             }
-
-            const files = ["manifest.json", "sw.js", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
             actionsEl.innerHTML = `
-                <button type="button" onclick="downloadAllPwaAssets()" class="w-full min-h-[44px] bg-teal-600 hover:bg-teal-700 active:scale-95 text-white font-bold py-2.5 px-5 rounded-full shadow-md transition cursor-pointer">
+                <button type="button" onclick="downloadPwaAsset('all')" class="w-full min-h-[44px] bg-teal-500 hover:bg-teal-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
                     ⬇ Descarregar tots els 6 fitxers
                 </button>
-                <div class="grid grid-cols-2 gap-1.5 my-1">
-                    ${files.map(f => `
-                        <button type="button" onclick="downloadPwaAsset('${f}')" class="min-h-[36px] bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-200 font-bold py-1.5 px-2.5 rounded-xl text-[11px] sm:text-xs transition cursor-pointer truncate">
-                            ⬇ ${f}
-                        </button>
-                    `).join("")}
+                <div class="grid grid-cols-2 gap-1.5 mt-1">
+                    <button type="button" onclick="downloadPwaAsset('manifest')" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 rounded-xl text-xs transition cursor-pointer">manifest.json</button>
+                    <button type="button" onclick="downloadPwaAsset('sw')" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 rounded-xl text-xs transition cursor-pointer">sw.js</button>
+                    <button type="button" onclick="downloadPwaAsset('svg')" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 rounded-xl text-xs transition cursor-pointer">icon.svg</button>
+                    <button type="button" onclick="downloadPwaAsset('png192')" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 rounded-xl text-xs transition cursor-pointer">icon-192.png</button>
+                    <button type="button" onclick="downloadPwaAsset('png512')" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 rounded-xl text-xs transition cursor-pointer">icon-512.png</button>
+                    <button type="button" onclick="downloadPwaAsset('apple')" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 rounded-xl text-xs transition cursor-pointer">apple-touch-icon.png</button>
                 </div>
-                <button type="button" onclick="closeModal()" class="w-full min-h-[40px] bg-white hover:bg-slate-50 active:scale-95 text-slate-600 border border-slate-200 font-bold py-2 px-5 rounded-full text-sm transition cursor-pointer">
+                <button type="button" onclick="closeModal()" class="w-full min-h-[40px] mt-1 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 font-bold py-2 px-6 rounded-full transition cursor-pointer">
                     Tancar
                 </button>
             `;
             modal.classList.remove("hidden");
         }
 
-        function initPwaSupport() {
-            updateInstallPwaUI();
-
-            const params = new URLSearchParams(window.location.search);
-            if (params.get("pwa") === "1") {
-                setTimeout(() => openPwaPackModal(), 180);
-            }
-
-            const isSecureHost =
-                window.location.protocol === "https:" ||
-                window.location.hostname === "localhost" ||
-                window.location.hostname === "127.0.0.1";
-
-            // Evita errors/avisos de Service Worker dins de finestres de previsualització (iframes)
-            const isTopWindow = window.self === window.top;
-
-            if ("serviceWorker" in navigator && isSecureHost && isTopWindow) {
-                navigator.serviceWorker.register("./sw.js", { scope: "./" })
-                    .then((reg) => {
-                        reg.update().catch(() => {});
-                    })
-                    .catch((err) => {
-                        console.warn("No s'ha pogut registrar el Service Worker:", err);
-                    });
-            }
-        }
-
-        function showModal(title, message, stats = null, isRoundEnd = false) {
+        // =========================================================================
+        // 12. MODAL GENÈRIC (SUBSTITUT D'ALERT / RESUM DE FINAL D'EXERCICI)
+        // =========================================================================
+        function showModal(title, message, stats = null, showExerciseActions = false) {
             const modal = document.getElementById("messageModal");
             const titleEl = document.getElementById("modalTitle");
             const msgEl = document.getElementById("modalMessage");
@@ -4518,9 +4522,9 @@ self.addEventListener("fetch", (event) => {
             if (statsEl) {
                 if (Array.isArray(stats) && stats.length > 0) {
                     statsEl.innerHTML = stats.map(s => `
-                        <div class="rounded-2xl border p-2.5 ${s.cls}">
-                            <div class="text-[11px] font-bold opacity-80">${s.label}</div>
-                            <div class="text-lg font-bold">${s.value}</div>
+                        <div class="rounded-2xl border px-2 py-2.5 ${s.cls || 'bg-slate-50 border-slate-200 text-slate-700'}">
+                            <div class="text-[11px] font-bold opacity-80 leading-tight">${s.label}</div>
+                            <div class="text-base sm:text-lg font-bold leading-tight mt-0.5">${s.value}</div>
                         </div>
                     `).join("");
                     statsEl.classList.remove("hidden");
@@ -4531,17 +4535,15 @@ self.addEventListener("fetch", (event) => {
             }
 
             if (actionsEl) {
-                if (isRoundEnd) {
+                if (showExerciseActions) {
                     actionsEl.innerHTML = `
-                        <div class="flex flex-col sm:flex-row gap-2">
-                            <button type="button" onclick="repeatCurrentExercise(true)" class="flex-1 min-h-[44px] bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-bold py-2.5 px-4 rounded-full shadow-md transition cursor-pointer">
-                                ↺ Repetir exercici
-                            </button>
-                            <button type="button" onclick="startNewExercise(true)" class="flex-1 min-h-[44px] bg-purple-500 hover:bg-purple-600 active:scale-95 text-white font-bold py-2.5 px-4 rounded-full shadow-md transition cursor-pointer">
-                                🎲 Nou exercici
-                            </button>
-                        </div>
-                        <button type="button" onclick="closeModal()" class="w-full min-h-[40px] bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-bold py-2 px-5 rounded-full text-sm transition cursor-pointer">
+                        <button type="button" onclick="repeatCurrentExercise(true)" class="w-full min-h-[44px] bg-green-500 hover:bg-green-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
+                            ↺ Repetir exercici
+                        </button>
+                        <button type="button" onclick="startNewExercise(true)" class="w-full min-h-[44px] bg-purple-500 hover:bg-purple-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
+                            🎲 Nou exercici
+                        </button>
+                        <button type="button" onclick="closeModal()" class="w-full min-h-[40px] bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-bold py-2 px-6 rounded-full transition cursor-pointer">
                             Tancar
                         </button>
                     `;
@@ -4561,10 +4563,6 @@ self.addEventListener("fetch", (event) => {
             const modal = document.getElementById("messageModal");
             if (modal) modal.classList.add("hidden");
         }
-
-        document.getElementById("messageModal")?.addEventListener("click", (e) => {
-            if (e.target.id === "messageModal") closeModal();
-        });
     </script>
 </body>
 </html>
