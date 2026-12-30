@@ -406,9 +406,6 @@
                     <button type="button" id="micBtn" onclick="toggleMicrophone()" class="min-h-[40px] bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white text-xs sm:text-sm font-bold py-1.5 px-3.5 sm:px-4 rounded-full shadow-sm transition cursor-pointer">
                         🎤 Activar micròfon
                     </button>
-                    <span id="micReadout" class="hidden bg-indigo-50 border border-indigo-200 text-indigo-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold">
-                        🎤 Escoltant...
-                    </span>
 
                     <!-- Botó per mostrar/amagar els controls secundaris en pantalles mòbils (vertical i horitzontal) -->
                     <button type="button" id="toggleOptionsBtn" onclick="toggleSecondaryControls()" aria-expanded="false" aria-controls="secondaryControlsPanel" class="options-toggle-btn min-h-[40px] bg-sky-50 hover:bg-sky-100 active:scale-95 text-sky-800 border border-sky-200 font-bold px-3.5 py-1.5 rounded-full text-xs shadow-sm transition items-center gap-1.5 cursor-pointer">
@@ -842,7 +839,6 @@
         let micAnalyser = null;
         let micBuffer = null;
         let micTimerId = null;
-        let micFeedbackTimer = null;
         let prevMicRms = 0;
         let micNoiseFloor = 0.008;
         let micPitchHistory = [];
@@ -3561,7 +3557,6 @@
         // =========================================================================
         async function toggleMicrophone() {
             const btn = document.getElementById("micBtn");
-            const readout = document.getElementById("micReadout");
 
             if (micActive) {
                 stopMicrophone();
@@ -3652,10 +3647,6 @@
                     btn.innerHTML = "⏹ Desactivar micròfon";
                     btn.className = "min-h-[40px] bg-rose-500 hover:bg-rose-600 active:scale-95 text-white text-xs sm:text-sm font-bold py-1.5 px-3.5 sm:px-4 rounded-full shadow-sm transition cursor-pointer";
                 }
-                if (readout) {
-                    readout.classList.remove("hidden");
-                    setMicReadoutFeedback("🎤 Escoltant...", "neutral");
-                }
 
                 micTimerId = setInterval(analyzeMicrophone, MIC_POLL_INTERVAL_MS);
                 showToast(
@@ -3698,10 +3689,6 @@
                 clearInterval(micTimerId);
                 micTimerId = null;
             }
-            if (micFeedbackTimer !== null) {
-                clearTimeout(micFeedbackTimer);
-                micFeedbackTimer = null;
-            }
             try {
                 if (micSourceNode) micSourceNode.disconnect();
                 if (micHighPass) micHighPass.disconnect();
@@ -3743,42 +3730,9 @@
             }
 
             const btn = document.getElementById("micBtn");
-            const readout = document.getElementById("micReadout");
             if (btn) {
                 btn.innerHTML = "🎤 Activar micròfon";
                 btn.className = "min-h-[40px] bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white text-xs sm:text-sm font-bold py-1.5 px-3.5 sm:px-4 rounded-full shadow-sm transition cursor-pointer";
-            }
-            if (readout) {
-                readout.classList.add("hidden");
-            }
-        }
-
-        function setMicReadoutFeedback(text, kind = "neutral", holdMs = 0) {
-            const readout = document.getElementById("micReadout");
-            if (!readout) return;
-
-            readout.textContent = text;
-            if (kind === "hit") {
-                readout.className = "bg-green-100 border border-green-300 text-green-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold";
-            } else if (kind === "error") {
-                readout.className = "bg-red-100 border border-red-300 text-red-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold";
-            } else if (kind === "note") {
-                readout.className = "bg-sky-50 border border-sky-200 text-sky-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold";
-            } else {
-                readout.className = "bg-indigo-50 border border-indigo-200 text-indigo-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold";
-            }
-
-            if (micFeedbackTimer !== null) {
-                clearTimeout(micFeedbackTimer);
-                micFeedbackTimer = null;
-            }
-            if (holdMs > 0) {
-                micFeedbackTimer = setTimeout(() => {
-                    micFeedbackTimer = null;
-                    if (micActive) {
-                        setMicReadoutFeedback("🎤 Escoltant...", "neutral");
-                    }
-                }, holdMs);
             }
         }
 
@@ -3954,7 +3908,6 @@
                 false
             );
             triggerHitZoneFlash("#16a34a");
-            setMicReadoutFeedback(`✅ ${note.name}!`, "hit", 620);
         }
 
         function markNoteError(note, detectedNote = null, detectedFreq = null, isMissedTimeout = false) {
@@ -3981,14 +3934,6 @@
 
             spawnHitEffect(hitZoneX, stepToY(note.step), "#ef4444", false, true);
             triggerHitZoneFlash("#ef4444");
-
-            if (isMissedTimeout) {
-                setMicReadoutFeedback(`✕ S'ha escapat ${note.shortName}`, "error", 700);
-            } else if (detectedNote) {
-                setMicReadoutFeedback(`✕ Has tocat ${detectedNote.shortName} (era ${note.shortName})`, "error", 760);
-            } else {
-                setMicReadoutFeedback(`✕ Nota incorrecta (era ${note.shortName})`, "error", 700);
-            }
         }
 
         function analyzeMicrophone() {
@@ -4040,10 +3985,6 @@
             const sortedFreqs = [...micPitchHistory].sort((a, b) => a - b);
             const pitchHz = sortedFreqs[Math.floor(sortedFreqs.length / 2)];
             const closest = findClosestNoteByFreq(pitchHz);
-
-            if (micFeedbackTimer === null && closest) {
-                setMicReadoutFeedback(`♪ ${closest.name}`, "note");
-            }
 
             if (!isPlaying || isCountingIn || elapsedBeats < 0) return;
 
