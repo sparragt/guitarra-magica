@@ -566,13 +566,6 @@
 
         <!-- 3. Pentagrama interactiu en temps real -->
         <section class="staff-section relative bg-[#fffdf7] rounded-2xl sm:rounded-3xl shadow-lg border-4 border-amber-100 overflow-hidden">
-            <!-- Progrés discret a la cantonada superior dreta -->
-            <div class="pointer-events-none absolute top-2 right-2.5 sm:top-2.5 sm:right-3.5 z-10">
-                <span id="progressLabel" class="inline-block bg-white/90 backdrop-blur-sm border border-amber-200/80 text-slate-600 text-[11px] sm:text-xs font-bold px-2.5 py-0.5 rounded-full shadow-sm">
-                    Compàs 0 / 2 · 0 / 8 puls.
-                </span>
-            </div>
-
             <!-- Avís quan no hi ha cap nota seleccionada al mànec -->
             <div id="emptySelectionBanner" class="hidden absolute inset-0 z-20 bg-white/85 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
                 <p class="text-base sm:text-lg font-bold text-slate-700 mb-1">Cap nota seleccionada 🎸</p>
@@ -828,24 +821,24 @@
         let guitarBufferCache = new Map();
         const MAX_GUITAR_CACHE_SIZE = 64;
 
-        // Variables del micròfon i detecció d'altura (YIN + filtratge passa-banda)
-        const MIC_POLL_INTERVAL_MS = 22;
-        const MIC_LATENCY_COMP_SEC = 0.065;
+        // Variables del micròfon i detecció d'altura (YIN + Goertzel + filtratge passa-banda)
+        const MIC_POLL_INTERVAL_MS = 16;
         let micActive = false;
         let micStream = null;
         let micSourceNode = null;
         let micHighPass = null;
+        let micNotch50 = null;
         let micLowPass = null;
         let micAnalyser = null;
         let micBuffer = null;
         let micTimerId = null;
         let prevMicRms = 0;
-        let micNoiseFloor = 0.008;
+        let micNoiseFloor = 0.003;
         let micPitchHistory = [];
-        let micOnsetLatchUntil = 0;
         let lastMicOnsetMs = 0;
+        let hitPitchStreak = { uid: null, freq: 0, count: 0 };
         let wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-        let lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
+        let lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
         let guideSoundDisabledByMic = false;
         let userExitedFullscreen = false;
         let landscapePromptDismissed = false;
@@ -888,7 +881,6 @@
             renderFretboard();
             generateExerciseNotes();
             resizeStaffCanvas();
-            updateProgressUI();
             updateFretboardScrollCue();
             drawScene();
 
@@ -1413,23 +1405,6 @@
             }
         }
 
-        function updateProgressUI() {
-            const totalBeats = timeSignature * measureCount;
-            const label = document.getElementById("progressLabel");
-
-            const doneBeats = isRoundCompleted
-                ? totalBeats
-                : Math.max(0, Math.min(totalBeats, elapsedBeats));
-
-            if (label) {
-                const currentMeasure = isRoundCompleted
-                    ? measureCount
-                    : (elapsedBeats < 0 ? 0 : Math.min(measureCount, Math.floor(elapsedBeats / timeSignature) + 1));
-                const beatText = Math.floor(doneBeats);
-                label.textContent = `Compàs ${currentMeasure} / ${measureCount} · ${beatText} / ${totalBeats} puls.`;
-            }
-        }
-
         function togglePlayPause() {
             ensureAudioContext();
 
@@ -1473,10 +1448,10 @@
                 }
                 lastMetronomeBeatIndex = -999;
                 activeNotes.forEach(note => { note.audioScheduled = false; });
+                hitPitchStreak = { uid: null, freq: 0, count: 0 };
                 wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-                lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
+                lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
                 micPitchHistory = [];
-                micOnsetLatchUntil = 0;
                 lastMicOnsetMs = 0;
             } else {
                 activeNotes.forEach(note => {
@@ -1550,11 +1525,11 @@
             bestStreak = 0;
             hitEffects = [];
             hitZoneFlash = null;
+            hitPitchStreak = { uid: null, freq: 0, count: 0 };
             wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-            lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
+            lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
             prevMicRms = 0;
             micPitchHistory = [];
-            micOnsetLatchUntil = 0;
             lastMicOnsetMs = 0;
 
             clearMetronomeDotClasses();
@@ -1581,7 +1556,6 @@
             }
 
             updatePlayPauseButton();
-            updateProgressUI();
             drawScene();
 
             if (notify) {
@@ -2459,8 +2433,7 @@
             if (rafId !== null) return;
             rafId = requestAnimationFrame(animationLoop);
         }
-
-        function spawnHitEffect(x, y, color, isSuccess = false, isError = false) {
+        function spawnHitEffect(x, y, color, isSuccess = false, isError = false, label = "") {
             const count = (isSuccess || isError) ? 9 : 5;
             const particles = [];
             for (let i = 0; i < count; i++) {
@@ -2478,8 +2451,9 @@
                 color,
                 isSuccess,
                 isError,
+                label,
                 age: 0,
-                maxAge: isError ? 0.62 : (isSuccess ? 0.48 : 0.34),
+                maxAge: isError ? 0.68 : (isSuccess ? 0.48 : 0.34),
                 particles
             });
             if (!isPlaying && rafId === null) {
@@ -2522,7 +2496,6 @@
             if (badge) badge.textContent = "Completat! 🎉";
 
             updatePlayPauseButton();
-            updateProgressUI();
 
             const hasMicScoring = micActive || score > 0 || errors > 0;
             const stats = hasMicScoring
@@ -2592,7 +2565,7 @@
                 }
 
                 // Actualització visual de notes (l'àudio ja s'ha programat al rellotge Web Audio)
-                const micLatencyBeats = micActive ? MIC_LATENCY_COMP_SEC * (bpm / 60) : 0;
+                const micLatencyBeats = micActive ? getMicLatencyCompSec() * (bpm / 60) : 0;
                 activeNotes.forEach(note => {
                     if (!note.sounded && elapsedBeats >= note.beat) {
                         note.sounded = true;
@@ -2616,8 +2589,6 @@
                         }
                     }
                 });
-
-                updateProgressUI();
 
                 const endBeat = totalBeats + Math.max(0.42, (hitZoneLeftPx / Math.max(40, noteSpacingPx)) + 0.16) + micLatencyBeats;
                 if (elapsedBeats >= endBeat) {
@@ -2717,8 +2688,8 @@
             if (staffW < 520) {
                 lineSpacing = Math.max(11.5, Math.min(16, staffH / 18.2));
                 const noteHeadHalfW = lineSpacing * 0.55;
-                // Afegeix un marge subtil a cada banda perquè el segment superi lleugerament el cap de les notes
-                const hitZoneHalfW = noteHeadHalfW + Math.max(5, lineSpacing * 0.32);
+                // Segment vertical una mica més ample per facilitar la lectura i la comprovació
+                const hitZoneHalfW = noteHeadHalfW + Math.max(11, lineSpacing * 0.80);
                 clefX = 36;
                 timeSigX = 68;
                 hitZoneLeftPx = hitZoneHalfW;
@@ -2738,8 +2709,8 @@
                 const minLs = isShortCanvas ? 11.5 : 16;
                 lineSpacing = Math.max(minLs, Math.min(18.5, staffH / 17.4));
                 const noteHeadHalfW = lineSpacing * 0.55;
-                // Afegeix un marge subtil a cada banda perquè el segment superi lleugerament el cap de les notes
-                const hitZoneHalfW = noteHeadHalfW + Math.max(5, lineSpacing * 0.32);
+                // Segment vertical una mica més ample per facilitar la lectura i la comprovació
+                const hitZoneHalfW = noteHeadHalfW + Math.max(13, lineSpacing * 0.90);
                 clefX = isShortCanvas ? 40 : 46;
                 timeSigX = isShortCanvas ? 78 : 88;
                 hitZoneLeftPx = hitZoneHalfW;
@@ -2783,7 +2754,7 @@
             const segTopY = Math.max(8, topLineY - lineSpacing * 1.45);
             const segBottomY = Math.min(staffH - 8, bottomY + lineSpacing * 3.85);
             const segH = Math.max(40, segBottomY - segTopY);
-            const cornerR = Math.min(8, width * 0.38);
+            const cornerR = Math.min(10, width * 0.28);
 
             const hasPendingInside = isPlaying && elapsedBeats >= 0 && activeNotes.some(n => {
                 if (n.status !== "pending") return false;
@@ -3543,18 +3514,33 @@
                 if (fx.isError) {
                     context.globalAlpha = alpha;
                     context.fillStyle = "#dc2626";
-                    context.font = "700 20px 'Fredoka', 'Nunito', sans-serif";
+                    context.font = "700 18px 'Fredoka', 'Nunito', sans-serif";
                     context.textAlign = "center";
                     context.textBaseline = "middle";
-                    context.fillText("✕", fx.x, fx.y - 4 - progress * 16);
+                    const errText = fx.label ? `✕ ${fx.label}` : "✕";
+                    context.fillText(errText, fx.x, fx.y - 4 - progress * 16);
                 }
                 context.restore();
             });
         }
 
         // =========================================================================
-        // 9. MICRÒFON I DETECCIÓ D'ALTURA EN TEMPS REAL (FILTRATGE + YIN / CMNDF)
+        // 9. MICRÒFON I DETECCIÓ D'ALTURA EN TEMPS REAL (FILTRATGE + YIN + GOERTZEL)
         // =========================================================================
+        /**
+         * Calcula la compensació real de latència entre el pols audible i l'anàlisi
+         * de freqüència del micròfon (mòbil vs. ordinador).
+         */
+        function getMicLatencyCompSec() {
+            const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "") ||
+                (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+            const baseLat = (audioCtx && Number.isFinite(audioCtx.baseLatency) && audioCtx.baseLatency > 0)
+                ? audioCtx.baseLatency
+                : 0;
+            const extraDspAndInput = isMobile ? 0.088 : 0.058;
+            return Math.min(0.24, Math.max(0.085, baseLat + extraDspAndInput));
+        }
+
         async function toggleMicrophone() {
             const btn = document.getElementById("micBtn");
 
@@ -3587,7 +3573,9 @@
                         audio: {
                             echoCancellation: false,
                             noiseSuppression: false,
-                            autoGainControl: false
+                            autoGainControl: false,
+                            channelCount: { ideal: 1 },
+                            latency: { ideal: 0 }
                         }
                     });
                 } catch (constraintErr) {
@@ -3595,41 +3583,61 @@
                     if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
                         throw constraintErr;
                     }
-                    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    try {
+                        micStream = await navigator.mediaDevices.getUserMedia({
+                            audio: {
+                                echoCancellation: false,
+                                noiseSuppression: false,
+                                autoGainControl: false
+                            }
+                        });
+                    } catch (fallbackErr) {
+                        const fName = fallbackErr?.name || "";
+                        if (fName === "NotAllowedError" || fName === "PermissionDeniedError" || fName === "SecurityError") {
+                            throw fallbackErr;
+                        }
+                        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    }
                 }
 
                 if (audioCtx && audioCtx.state === "suspended") {
                     await audioCtx.resume().catch(() => {});
                 }
 
-                // Cadena de filtratge passa-banda (65 Hz – 1350 Hz) per a guitarra
+                // Cadena de filtratge: 60 Hz (passa-alts) -> 50 Hz (notch hum europeu) -> 1600 Hz (preserva harmònics 1–5)
                 micSourceNode = audioCtx.createMediaStreamSource(micStream);
                 micHighPass = audioCtx.createBiquadFilter();
                 micHighPass.type = "highpass";
-                micHighPass.frequency.value = 65;
+                micHighPass.frequency.value = 60;
                 micHighPass.Q.value = 0.707;
+
+                micNotch50 = audioCtx.createBiquadFilter();
+                micNotch50.type = "notch";
+                micNotch50.frequency.value = 50;
+                micNotch50.Q.value = 8;
 
                 micLowPass = audioCtx.createBiquadFilter();
                 micLowPass.type = "lowpass";
-                micLowPass.frequency.value = 1350;
+                micLowPass.frequency.value = 1600;
                 micLowPass.Q.value = 0.707;
 
                 micAnalyser = audioCtx.createAnalyser();
                 micAnalyser.fftSize = 4096;
 
                 micSourceNode.connect(micHighPass);
-                micHighPass.connect(micLowPass);
+                micHighPass.connect(micNotch50);
+                micNotch50.connect(micLowPass);
                 micLowPass.connect(micAnalyser);
 
                 micBuffer = new Float32Array(micAnalyser.fftSize);
                 micActive = true;
                 prevMicRms = 0;
-                micNoiseFloor = 0.008;
+                micNoiseFloor = 0.003;
                 micPitchHistory = [];
-                micOnsetLatchUntil = 0;
                 lastMicOnsetMs = 0;
+                hitPitchStreak = { uid: null, freq: 0, count: 0 };
                 wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-                lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
+                lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
 
                 // Desconnecta automàticament el so de guia perquè no interfereixi amb la detecció
                 const guideToggle = document.getElementById("guideSoundToggle");
@@ -3692,10 +3700,12 @@
             try {
                 if (micSourceNode) micSourceNode.disconnect();
                 if (micHighPass) micHighPass.disconnect();
+                if (micNotch50) micNotch50.disconnect();
                 if (micLowPass) micLowPass.disconnect();
             } catch (_) {}
             micSourceNode = null;
             micHighPass = null;
+            micNotch50 = null;
             micLowPass = null;
 
             if (micStream) {
@@ -3706,10 +3716,10 @@
             micBuffer = null;
             prevMicRms = 0;
             micPitchHistory = [];
-            micOnsetLatchUntil = 0;
             lastMicOnsetMs = 0;
+            hitPitchStreak = { uid: null, freq: 0, count: 0 };
             wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-            lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
+            lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
 
             // Restaura el so de guia si s'havia pausat automàticament en activar el micròfon
             if (guideSoundDisabledByMic) {
@@ -3731,6 +3741,7 @@
 
             const btn = document.getElementById("micBtn");
             if (btn) {
+                btn.style.boxShadow = "";
                 btn.innerHTML = "🎤 Activar micròfon";
                 btn.className = "min-h-[40px] bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white text-xs sm:text-sm font-bold py-1.5 px-3.5 sm:px-4 rounded-full shadow-sm transition cursor-pointer";
             }
@@ -3740,15 +3751,15 @@
             const beatsPerSec = bpm / 60;
             const visualHalfBeat = hitZoneLeftPx / Math.max(40, noteSpacingPx);
             const dur = note.duration || 1;
-            const baseEarly = Math.max(visualHalfBeat, 0.085 * beatsPerSec);
-            const baseLate = Math.max(visualHalfBeat * 1.15, 0.145 * beatsPerSec);
+            const baseEarly = Math.max(visualHalfBeat, 0.13 * beatsPerSec);
+            const baseLate = Math.max(visualHalfBeat * 1.15, 0.19 * beatsPerSec);
 
-            const earlyCap = dur <= 0.35 ? dur * 0.56 : Math.min(0.45, dur * 0.48);
-            const lateCap = dur <= 0.35 ? dur * 0.85 : Math.min(0.60, dur * 0.65);
+            const earlyCap = dur <= 0.35 ? dur * 0.56 : Math.min(0.46, dur * 0.48);
+            const lateCap = dur <= 0.35 ? dur * 0.84 : Math.min(0.62, dur * 0.65);
 
             return {
-                early: Math.min(Math.max(0.11, baseEarly), Math.max(0.12, earlyCap)),
-                late: Math.min(Math.max(0.18, baseLate), Math.max(0.20, lateCap))
+                early: Math.min(Math.max(0.14, baseEarly), Math.max(0.15, earlyCap)),
+                late: Math.min(Math.max(0.20, baseLate), Math.max(0.22, lateCap))
             };
         }
 
@@ -3767,24 +3778,84 @@
         }
 
         /**
-         * Algorisme YIN (CMNDF) optimitzat per a guitarra en mòbils:
-         * - Analitza la finestra més recent del buffer (menys latència)
-         * - Delmat segur 2× amb filtre anti-aliasing (4× menys CPU)
-         * - Interpolació parabòlica i rescat segur de subharmònics (6a i 5a corda)
+         * Calcula l'energia espectral a una freqüència concreta (Goertzel amb finestra de Hann)
+         * per distingir fonamentals reals dels harmònics en micròfons petits de mòbil i portàtil.
+         */
+        function goertzelPower(buffer, startIdx, length, sampleRate, targetFreq) {
+            if (targetFreq <= 0 || targetFreq >= sampleRate * 0.48 || length < 16) return 0;
+            const omega = (2 * Math.PI * targetFreq) / sampleRate;
+            const coeff = 2 * Math.cos(omega);
+            const invLenMinus1 = 1 / (length - 1);
+            let q1 = 0;
+            let q2 = 0;
+            for (let i = 0; i < length; i++) {
+                const hann = 0.5 * (1 - Math.cos(2 * Math.PI * i * invLenMinus1));
+                const x = buffer[startIdx + i] * hann;
+                const q0 = coeff * q1 - q2 + x;
+                q2 = q1;
+                q1 = q0;
+            }
+            return Math.max(0, q1 * q1 + q2 * q2 - q1 * q2 * coeff);
+        }
+
+        /**
+         * Verifica mitjançant harmònics imparells si YIN ha saltat una octava o dotzena
+         * en les cordes greus (Mi2–Re3).
+         */
+        function resolveOctaveWithHarmonics(rawBuffer, startIdx, rawLen, sampleRate, yinFreq) {
+            if (yinFreq < 148 || yinFreq > 520) return yinFreq;
+
+            const p1 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, yinFreq);
+            if (p1 <= 1e-10) return yinFreq;
+
+            const fHalf = yinFreq * 0.5;
+            if (fHalf >= 76) {
+                const pSub1 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fHalf);
+                const pSub3 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fHalf * 3);
+                const pSub5 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fHalf * 5);
+
+                if (pSub1 > p1 * 0.40 && pSub3 > p1 * 0.08) return fHalf;
+                if (pSub3 > p1 * 0.36 && pSub5 > p1 * 0.08) return fHalf;
+            }
+
+            const fThird = yinFreq / 3;
+            if (fThird >= 76 && fThird <= 165) {
+                const pT1 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fThird);
+                const pT2 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fThird * 2);
+                const pT4 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fThird * 4);
+
+                if (pT1 > p1 * 0.30 && pT2 > p1 * 0.16) return fThird;
+                if (pT2 > p1 * 0.42 && pT4 > p1 * 0.14) return fThird;
+            }
+
+            return yinFreq;
+        }
+
+        /**
+         * Algorisme YIN (CMNDF) millorat per a guitarra en mòbil i ordinador:
+         * - Delmat normalitzat a ~22–24 kHz (rendiment constant fins i tot a 96 kHz)
+         * - Finestra alineada al final del buffer (mínima latència)
+         * - Rescat de subharmònics CMNDF + verificació harmònica Goertzel
+         * - Interpolació parabòlica sub-mostra
          */
         function detectPitchYIN(buffer, sampleRate, minFreq = 72, maxFreq = 500) {
             const totalLen = buffer.length;
-            const desiredRawLen = Math.min(totalLen, Math.max(2048, Math.round(sampleRate * 0.058)));
+            const desiredRawLen = Math.min(totalLen, Math.max(2048, Math.round(sampleRate * 0.064)));
             const startIdx = totalLen - desiredRawLen;
 
-            // Delmat 2× amb mitjana simple de 2 mostres (evita aliasing i redueix la càrrega 4×)
-            const decimatedLen = desiredRawLen >> 1;
-            const effSr = sampleRate / 2;
+            const decFactor = Math.max(2, Math.round(sampleRate / 24000));
+            const decimatedLen = Math.floor(desiredRawLen / decFactor);
+            const effSr = sampleRate / decFactor;
             const work = new Float32Array(decimatedLen);
             let mean = 0;
+            const invDec = 1 / decFactor;
             for (let i = 0; i < decimatedLen; i++) {
-                const idx = startIdx + (i << 1);
-                const val = 0.5 * (buffer[idx] + buffer[idx + 1]);
+                const base = startIdx + i * decFactor;
+                let acc = 0;
+                for (let k = 0; k < decFactor; k++) {
+                    acc += buffer[base + k];
+                }
+                const val = acc * invDec;
                 work[i] = val;
                 mean += val;
             }
@@ -3794,27 +3865,27 @@
             }
 
             const minTau = Math.max(2, Math.floor(effSr / maxFreq));
-            const maxTau = Math.min(Math.floor(decimatedLen * 0.52), Math.ceil(effSr / minFreq));
-            const halfLen = decimatedLen - maxTau;
+            const maxTau = Math.min(Math.floor(decimatedLen * 0.48), Math.ceil(effSr / minFreq));
+            const halfLen = Math.min(Math.round(effSr * 0.032), decimatedLen - maxTau);
             if (maxTau <= minTau || halfLen < 128) return null;
 
-            const diff = new Float32Array(maxTau + 1);
             const cmndf = new Float32Array(maxTau + 1);
             cmndf[0] = 1;
 
+            // Sempre correlaciona el tram més recent de l'àudio
+            const refStart = decimatedLen - halfLen;
             let runningSum = 0;
             for (let tau = 1; tau <= maxTau; tau++) {
                 let sum = 0;
-                for (let j = 0; j < halfLen; j++) {
-                    const delta = work[j] - work[j + tau];
+                for (let j = refStart; j < decimatedLen; j++) {
+                    const delta = work[j] - work[j - tau];
                     sum += delta * delta;
                 }
-                diff[tau] = sum;
                 runningSum += sum;
                 cmndf[tau] = runningSum > 0 ? (sum * tau) / runningSum : 1;
             }
 
-            const threshold = 0.12;
+            const threshold = 0.13;
             let bestTau = -1;
             for (let tau = minTau; tau <= maxTau; tau++) {
                 if (cmndf[tau] < threshold) {
@@ -3837,14 +3908,13 @@
                 if (bestTau === -1 || minVal > 0.28) return null;
             }
 
-            // Rescat de subharmònics reals (evita salts d'octava a la 6a i 5a corda: Mi2–La2)
-            // Només baixa una octava/dotzena si la vall del subharmònic és clarament més profunda.
+            // Rescat de subharmònics reals dins CMNDF
             const firstDipVal = cmndf[bestTau];
             for (const mult of [2, 3]) {
                 const approxSub = bestTau * mult;
                 if (approxSub + 2 > maxTau) break;
-                const lo = Math.max(minTau, Math.floor(approxSub * 0.94));
-                const hi = Math.min(maxTau - 1, Math.ceil(approxSub * 1.06));
+                const lo = Math.max(minTau, Math.floor(approxSub * 0.93));
+                const hi = Math.min(maxTau - 1, Math.ceil(approxSub * 1.07));
                 let subTau = -1;
                 let subVal = firstDipVal;
                 for (let t = lo; t <= hi; t++) {
@@ -3853,7 +3923,7 @@
                         subTau = t;
                     }
                 }
-                if (subTau !== -1 && subVal < firstDipVal * 0.70 && subVal < 0.14) {
+                if (subTau !== -1 && subVal < firstDipVal * 0.90 && subVal < 0.18) {
                     bestTau = subTau;
                     break;
                 }
@@ -3871,14 +3941,22 @@
                 }
             }
 
-            const freq = effSr / betterTau;
+            let freq = effSr / betterTau;
             if (!Number.isFinite(freq) || freq < minFreq || freq > maxFreq) return null;
 
-            const confidence = Math.max(0, Math.min(1, 1 - cmndf[bestTau]));
+            let confidence = Math.max(0, Math.min(1, 1 - cmndf[bestTau]));
+            if (cmndf[bestTau] <= 0.24) {
+                const resolvedFreq = resolveOctaveWithHarmonics(buffer, startIdx, desiredRawLen, sampleRate, freq);
+                if (resolvedFreq !== freq && resolvedFreq >= minFreq) {
+                    freq = resolvedFreq;
+                    confidence = Math.max(confidence, Math.min(0.84, confidence + 0.08));
+                }
+            }
+
             return { freq, confidence };
         }
 
-        function markNoteHit(note, detectedFreq, rms, evalBeat) {
+        function markNoteHit(note, detectedFreq, rms, evalBeat, nowMs = performance.now()) {
             if (!note || note.status !== "pending") return;
             note.status = "hit";
             note.fadedEffectSpawned = true;
@@ -3891,15 +3969,18 @@
             if (scoreEl) scoreEl.textContent = String(score);
             if (streakEl) streakEl.textContent = String(streak);
 
+            hitPitchStreak = { uid: null, freq: 0, count: 0 };
             wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
             lastEvaluatedNote = {
                 freq: detectedFreq || note.freq,
-                beat: evalBeat,
                 noteBeat: note.beat,
-                rms: rms || 0
+                evalTimeMs: nowMs,
+                minRmsSince: rms || 0,
+                peakRms: rms || 0
             };
 
-            const nx = hitZoneX + (note.beat - elapsedBeats) * noteSpacingPx;
+            const currentBeat = isPlaying ? getCurrentPlayheadBeat() : elapsedBeats;
+            const nx = hitZoneX + (note.beat - currentBeat) * noteSpacingPx;
             spawnHitEffect(
                 Math.max(hitZoneX - hitZoneLeftPx, Math.min(hitZoneX + hitZoneRightPx, nx)),
                 stepToY(note.step),
@@ -3922,17 +4003,20 @@
             if (errorEl) errorEl.textContent = String(errors);
             if (streakEl) streakEl.textContent = "0";
 
+            hitPitchStreak = { uid: null, freq: 0, count: 0 };
             wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
             if (detectedFreq) {
                 lastEvaluatedNote = {
                     freq: detectedFreq,
-                    beat: elapsedBeats,
                     noteBeat: note.beat,
-                    rms: prevMicRms
+                    evalTimeMs: performance.now(),
+                    minRmsSince: prevMicRms || 0,
+                    peakRms: prevMicRms || 0
                 };
             }
 
-            spawnHitEffect(hitZoneX, stepToY(note.step), "#ef4444", false, true);
+            const errLabel = (!isMissedTimeout && detectedNote) ? detectedNote.shortName : "";
+            spawnHitEffect(hitZoneX, stepToY(note.step), "#ef4444", false, true, errLabel);
             triggerHitZoneFlash("#ef4444");
         }
 
@@ -3941,43 +4025,86 @@
 
             micAnalyser.getFloatTimeDomainData(micBuffer);
             const sr = audioCtx.sampleRate || 44100;
-            const rmsWindow = Math.min(micBuffer.length, Math.max(1024, Math.round(sr * 0.052)));
-            const rmsStart = micBuffer.length - rmsWindow;
+            const totalLen = micBuffer.length;
 
-            let sumSq = 0;
-            for (let i = rmsStart; i < micBuffer.length; i++) {
+            // Doble finestra RMS: resposta ràpida (16 ms) comparada amb la finestra anterior (24 ms)
+            const shortLen = Math.min(totalLen, Math.max(256, Math.round(sr * 0.016)));
+            const prevLen = Math.min(totalLen - shortLen, Math.max(384, Math.round(sr * 0.024)));
+            const shortStart = totalLen - shortLen;
+            const prevStart = shortStart - prevLen;
+
+            let shortSq = 0;
+            for (let i = shortStart; i < totalLen; i++) {
                 const v = micBuffer[i];
-                sumSq += v * v;
+                shortSq += v * v;
             }
-            const rms = Math.sqrt(sumSq / rmsWindow);
+            const shortRms = Math.sqrt(shortSq / shortLen);
 
-            // Soroll de fons adaptatiu
-            const gateThreshold = Math.max(0.011, micNoiseFloor * 2.5);
-            if (rms < gateThreshold) {
-                micNoiseFloor = micNoiseFloor * 0.96 + rms * 0.04;
-                micNoiseFloor = Math.max(0.004, Math.min(0.032, micNoiseFloor));
-                prevMicRms = rms;
-                return;
-            } else if (rms < prevMicRms * 0.85) {
-                micNoiseFloor = micNoiseFloor * 0.995 + Math.min(rms, micNoiseFloor * 1.4) * 0.005;
+            let prevSq = 0;
+            for (let i = prevStart; i < shortStart; i++) {
+                const v = micBuffer[i];
+                prevSq += v * v;
+            }
+            const prevWinRms = Math.sqrt(prevSq / Math.max(1, prevLen));
+            const rms = Math.max(shortRms, (shortRms + prevWinRms) * 0.5);
+
+            // Porta de soroll adaptativa sensible per a guitarra clàssica en mòbil i portàtil
+            const gateThreshold = Math.max(0.0035, micNoiseFloor * 2.4);
+
+            // Indicador lluminós subtil al botó del micròfon segons el volum real rebut
+            const micBtn = document.getElementById("micBtn");
+            if (micBtn) {
+                const level = Math.min(1, Math.max(0, (rms - gateThreshold * 0.6) / 0.06));
+                if (level > 0.08) {
+                    const px = Math.round(4 + level * 12);
+                    const alpha = (0.28 + level * 0.45).toFixed(2);
+                    micBtn.style.boxShadow = `0 0 ${px}px ${Math.round(level * 4)}px rgba(16, 185, 129, ${alpha})`;
+                } else {
+                    micBtn.style.boxShadow = "";
+                }
             }
 
             const nowMs = performance.now();
-            const rmsDelta = rms - prevMicRms;
+            if (rms < gateThreshold) {
+                micNoiseFloor = micNoiseFloor * 0.94 + rms * 0.06;
+                micNoiseFloor = Math.max(0.0012, Math.min(0.025, micNoiseFloor));
+                prevMicRms = shortRms;
+                if (lastEvaluatedNote.freq > 0 && shortRms < lastEvaluatedNote.minRmsSince) {
+                    lastEvaluatedNote.minRmsSince = shortRms;
+                }
+                return;
+            }
+
+            // Segueix el mínim d'energia des de l'última nota avaluada (clau per a notes repetides)
+            if (lastEvaluatedNote.freq > 0 && nowMs > lastEvaluatedNote.evalTimeMs + 35 && shortRms < lastEvaluatedNote.minRmsSince) {
+                lastEvaluatedNote.minRmsSince = shortRms;
+            }
+
+            const intraJump = prevWinRms > 0.0005 ? (shortRms / prevWinRms) : (shortRms > gateThreshold * 1.6 ? 2.5 : 1);
+            const frameDelta = shortRms - prevMicRms;
             const isFreshOnset = (
-                rms > gateThreshold * 1.15 &&
-                rmsDelta > Math.max(0.0055, micNoiseFloor * 0.85) &&
-                (nowMs - lastMicOnsetMs) >= 60
+                shortRms > gateThreshold * 1.05 &&
+                (nowMs - lastMicOnsetMs) >= 65 &&
+                (
+                    (intraJump >= 1.42 && (shortRms - prevWinRms) > Math.max(0.0022, micNoiseFloor * 0.75)) ||
+                    (frameDelta > Math.max(0.0028, micNoiseFloor * 0.85))
+                )
             );
             if (isFreshOnset) {
                 lastMicOnsetMs = nowMs;
-                micOnsetLatchUntil = nowMs + 145;
                 micPitchHistory = [];
+                hitPitchStreak = { uid: null, freq: 0, count: 0 };
             }
-            prevMicRms = rms;
+            prevMicRms = shortRms;
 
             const result = detectPitchYIN(micBuffer, sr, 72, 500);
-            if (!result || result.confidence < 0.70) return;
+            if (!result || result.confidence < 0.66) {
+                if (rms < gateThreshold * 2.1 && !isFreshOnset) {
+                    micNoiseFloor = micNoiseFloor * 0.992 + Math.min(rms, 0.022) * 0.008;
+                    micNoiseFloor = Math.max(0.0012, Math.min(0.025, micNoiseFloor));
+                }
+                return;
+            }
 
             // Filtre de mediana curt (3 mostres) per evitar pics aïllats d'atac
             micPitchHistory.push(result.freq);
@@ -3986,9 +4113,13 @@
             const pitchHz = sortedFreqs[Math.floor(sortedFreqs.length / 2)];
             const closest = findClosestNoteByFreq(pitchHz);
 
-            if (!isPlaying || isCountingIn || elapsedBeats < 0) return;
+            if (!isPlaying || isCountingIn) return;
 
-            const evalBeat = elapsedBeats - (MIC_LATENCY_COMP_SEC * (bpm / 60));
+            // Llegeix el rellotge d'àudio real en directe (evita el retard del frame visual)
+            const liveBeat = getCurrentPlayheadBeat();
+            if (liveBeat < 0) return;
+
+            const evalBeat = liveBeat - (getMicLatencyCompSec() * (bpm / 60));
 
             // Busca la primera nota pendent dins de la seva finestra temporal
             let targetNote = null;
@@ -4004,26 +4135,51 @@
             if (!targetNote) return;
 
             const centsFromTarget = 1200 * Math.log2(pitchHz / targetNote.freq);
+
+            // Detecta correctament un nou atac versus la cua ressonant de la nota anterior
+            const newAttackAfterLastHit = (
+                lastMicOnsetMs > lastEvaluatedNote.evalTimeMs + 65 ||
+                (
+                    nowMs > lastEvaluatedNote.evalTimeMs + 85 &&
+                    lastEvaluatedNote.minRmsSince > 0 &&
+                    shortRms > lastEvaluatedNote.minRmsSince * 1.45 &&
+                    shortRms > gateThreshold * 1.15
+                )
+            );
             const isSameAsLastRinging = (
                 lastEvaluatedNote.freq > 0 &&
-                Math.abs(1200 * Math.log2(pitchHz / lastEvaluatedNote.freq)) < 48 &&
                 targetNote.beat > lastEvaluatedNote.noteBeat &&
-                nowMs > micOnsetLatchUntil &&
-                rms <= lastEvaluatedNote.rms * 1.14
+                Math.abs(1200 * Math.log2(pitchHz / lastEvaluatedNote.freq)) < 50 &&
+                !newAttackAfterLastHit
             );
 
-            if (Math.abs(centsFromTarget) <= 48 && result.confidence >= 0.78) {
-                if (isSameAsLastRinging) return;
-                markNoteHit(targetNote, pitchHz, rms, evalBeat);
+            if (isSameAsLastRinging) return;
+
+            // Encert ràpid en 1 lectura molt clara o confirmat en 2 lectures seguides
+            if (Math.abs(centsFromTarget) <= 52) {
+                if (result.confidence >= 0.80 && Math.abs(centsFromTarget) <= 45) {
+                    markNoteHit(targetNote, pitchHz, shortRms, evalBeat, nowMs);
+                    return;
+                }
+                if (hitPitchStreak.uid === targetNote.uid) {
+                    hitPitchStreak.count += 1;
+                } else {
+                    hitPitchStreak = { uid: targetNote.uid, freq: pitchHz, count: 1 };
+                }
+                if (hitPitchStreak.count >= 2 && result.confidence >= 0.68) {
+                    markNoteHit(targetNote, pitchHz, shortRms, evalBeat, nowMs);
+                }
                 return;
             }
 
-            // Validació estricta d'error: evita falsos positius en atacs de pua o cordes ressonant
-            if (result.confidence >= 0.84 && !isSameAsLastRinging && Math.abs(centsFromTarget) > 62) {
+            hitPitchStreak = { uid: null, freq: 0, count: 0 };
+
+            // Validació estricta d'error: evita falsos positius en atacs de pua/ungla o transitoris
+            if (result.confidence >= 0.82 && Math.abs(centsFromTarget) > 65) {
                 const sameWrongPitch = (
                     wrongNoteTracker.uid === targetNote.uid &&
                     wrongNoteTracker.freq > 0 &&
-                    Math.abs(1200 * Math.log2(pitchHz / wrongNoteTracker.freq)) < 45
+                    Math.abs(1200 * Math.log2(pitchHz / wrongNoteTracker.freq)) < 48
                 );
                 if (sameWrongPitch) {
                     wrongNoteTracker.count += 1;
@@ -4037,7 +4193,7 @@
                     };
                 }
 
-                if ((nowMs - wrongNoteTracker.startTime) >= 72 && wrongNoteTracker.count >= 2) {
+                if ((nowMs - wrongNoteTracker.startTime) >= 85 && wrongNoteTracker.count >= 3) {
                     markNoteError(targetNote, closest, pitchHz, false);
                 }
             }
@@ -4050,7 +4206,11 @@
             if (!audioCtx) {
                 const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtxClass) return null;
-                audioCtx = new AudioCtxClass();
+                try {
+                    audioCtx = new AudioCtxClass({ latencyHint: "interactive" });
+                } catch (_) {
+                    audioCtx = new AudioCtxClass();
+                }
 
                 // Compressor mestre suau per evitar saturació en passatges ràpids
                 masterCompressor = audioCtx.createDynamicsCompressor();
