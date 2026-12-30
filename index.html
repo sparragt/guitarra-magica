@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ca">
-<head>
+<head><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
@@ -566,6 +566,7 @@
 
         <!-- 3. Pentagrama interactiu en temps real -->
         <section class="staff-section relative bg-[#fffdf7] rounded-2xl sm:rounded-3xl shadow-lg border-4 border-amber-100 overflow-hidden">
+
             <!-- Avís quan no hi ha cap nota seleccionada al mànec -->
             <div id="emptySelectionBanner" class="hidden absolute inset-0 z-20 bg-white/85 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
                 <p class="text-base sm:text-lg font-bold text-slate-700 mb-1">Cap nota seleccionada 🎸</p>
@@ -787,22 +788,6 @@
         let lastFrameTime = null;
         let rafId = null;
 
-        // Planificador d'àudio d'alta precisió (rellotge maquinari Web Audio + lookahead + compensació de latència de sortida)
-        const AUDIO_LOOKAHEAD_SEC = 0.22;
-        const AUDIO_SCHEDULER_MS = 22;
-        let schedulerTimerId = null;
-        let audioAnchorTime = 0;
-        let audioAnchorBeat = 0;
-        let fallbackAnchorMs = 0;
-        let fallbackAnchorBeat = 0;
-        let audioWaitStartMs = 0;
-        let audioClockSynced = false;
-        let heardClockOffsetSec = null;
-        let lastHeardAudioTime = 0;
-        let lastScheduledMetroBeat = -999;
-        let scheduledAudioEvents = [];
-        let prewarmTimerId = null;
-
         let score = 0;
         let errors = 0;
         let streak = 0;
@@ -810,7 +795,7 @@
         let hitEffects = [];
         let hitZoneFlash = null;
 
-        // Variables del motor d'àudio (síntesi acústica realista)
+        // Variables d'àudio i micròfon (utilitzades a les seccions 9 i 10)
         let audioCtx = null;
         let masterCompressor = null;
         let guitarBodyBus = null;
@@ -819,26 +804,16 @@
         let reverbSend = null;
         let reverbNode = null;
         let guitarBufferCache = new Map();
-        const MAX_GUITAR_CACHE_SIZE = 64;
 
-        // Variables del micròfon i detecció d'altura (YIN + Goertzel + filtratge passa-banda)
-        const MIC_POLL_INTERVAL_MS = 16;
         let micActive = false;
         let micStream = null;
-        let micSourceNode = null;
-        let micHighPass = null;
-        let micNotch50 = null;
-        let micLowPass = null;
         let micAnalyser = null;
         let micBuffer = null;
         let micTimerId = null;
+        let micFeedbackTimer = null;
         let prevMicRms = 0;
-        let micNoiseFloor = 0.003;
-        let micPitchHistory = [];
-        let lastMicOnsetMs = 0;
-        let hitPitchStreak = { uid: null, freq: 0, count: 0 };
-        let wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-        let lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
+        let wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+        let lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
         let guideSoundDisabledByMic = false;
         let userExitedFullscreen = false;
         let landscapePromptDismissed = false;
@@ -881,6 +856,7 @@
             renderFretboard();
             generateExerciseNotes();
             resizeStaffCanvas();
+            updateProgressUI();
             updateFretboardScrollCue();
             drawScene();
 
@@ -1262,7 +1238,6 @@
         function setBpm(nextBpm) {
             const parsed = parseInt(nextBpm, 10);
             if (Number.isNaN(parsed)) return;
-            const prevBpm = bpm;
             bpm = Math.max(BPM_MIN, Math.min(BPM_MAX, parsed));
 
             const bpmSlider = document.getElementById("bpmSlider");
@@ -1274,15 +1249,58 @@
             if (bpmValue) bpmValue.textContent = `${bpm} BPM`;
             if (minusBtn) minusBtn.disabled = bpm <= BPM_MIN;
             if (plusBtn) plusBtn.disabled = bpm >= BPM_MAX;
-
-            // Si es canvia el tempo en directe, re-ancora el rellotge d'àudio sense salts ni notes dobles
-            if (isPlaying && bpm !== prevBpm) {
-                reanchorAudioClock(prevBpm);
-            }
         }
 
         function adjustBpm(delta) {
             setBpm(bpm + delta);
+        }
+
+        function setupControls() {
+            const bpmSlider = document.getElementById("bpmSlider");
+            if (bpmSlider) {
+                setBpm(bpm);
+                bpmSlider.addEventListener("input", (e) => {
+                    setBpm(e.target.value);
+                });
+            }
+
+            const guideToggle = document.getElementById("guideSoundToggle");
+            if (guideToggle) {
+                guideToggle.addEventListener("change", () => {
+                    // Si l'usuari canvia manualment el so de guia (p. ex. amb auriculars), respectem la seva decisió
+                    guideSoundDisabledByMic = false;
+                });
+            }
+
+            const showNamesToggle = document.getElementById("showNamesToggle");
+            if (showNamesToggle) {
+                showNamesToggle.addEventListener("change", () => drawScene());
+            }
+
+            const showFingeringToggle = document.getElementById("showFingeringToggle");
+            if (showFingeringToggle) {
+                showFingeringToggle.addEventListener("change", () => drawScene());
+            }
+
+            const noRepeatToggle = document.getElementById("noRepeatToggle");
+            if (noRepeatToggle) {
+                noRepeatToggle.checked = false;
+                noRepeat = false;
+                noRepeatToggle.addEventListener("change", (e) => {
+                    noRepeat = Boolean(e.target.checked);
+                    resetGame(false);
+                });
+            }
+
+            const metronomeToggle = document.getElementById("metronomeToggle");
+            if (metronomeToggle) {
+                metronomeToggle.addEventListener("change", () => saveRhythmSettings());
+            }
+
+            const countInToggle = document.getElementById("countInToggle");
+            if (countInToggle) {
+                countInToggle.addEventListener("change", () => saveRhythmSettings());
+            }
         }
 
         function setTimeSignature(beatsPerMeasure) {
@@ -1405,6 +1423,23 @@
             }
         }
 
+        function updateProgressUI() {
+            const totalBeats = timeSignature * measureCount;
+            const label = document.getElementById("progressLabel");
+
+            const doneBeats = isRoundCompleted
+                ? totalBeats
+                : Math.max(0, Math.min(totalBeats, elapsedBeats));
+
+            if (label) {
+                const currentMeasure = isRoundCompleted
+                    ? measureCount
+                    : (elapsedBeats < 0 ? 0 : Math.min(measureCount, Math.floor(elapsedBeats / timeSignature) + 1));
+                const beatText = Math.floor(doneBeats);
+                label.textContent = `Compàs ${currentMeasure} / ${measureCount} · ${beatText} / ${totalBeats} puls.`;
+            }
+        }
+
         function togglePlayPause() {
             ensureAudioContext();
 
@@ -1414,10 +1449,7 @@
             }
 
             if (isPlaying) {
-                elapsedBeats = getCurrentPlayheadBeat();
                 isPlaying = false;
-                stopAudioScheduler();
-                cancelPendingAudioEvents();
                 lastFrameTime = null;
                 updatePlayPauseButton();
                 return;
@@ -1447,27 +1479,12 @@
                     elapsedBeats = 0;
                 }
                 lastMetronomeBeatIndex = -999;
-                activeNotes.forEach(note => { note.audioScheduled = false; });
-                hitPitchStreak = { uid: null, freq: 0, count: 0 };
-                wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-                lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
-                micPitchHistory = [];
-                lastMicOnsetMs = 0;
-            } else {
-                activeNotes.forEach(note => {
-                    if (note.beat >= elapsedBeats - 0.01 && !note.sounded) {
-                        note.audioScheduled = false;
-                    }
-                });
+                wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+                lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
             }
-
-            // Pre-genera les primeres notes síncronament i la resta en segon pla per evitar talls
-            prewarmUpcomingNotesSync(4);
-            schedulePrewarmExerciseBuffers();
 
             isPlaying = true;
             lastFrameTime = null;
-            startAudioScheduler();
             updatePlayPauseButton();
             startAnimationLoop();
         }
@@ -1510,14 +1527,8 @@
             isPlaying = false;
             isRoundCompleted = false;
             isCountingIn = false;
-            stopAudioScheduler();
-            cancelPendingAudioEvents();
             lastFrameTime = null;
             lastMetronomeBeatIndex = -999;
-            lastScheduledMetroBeat = -999;
-            audioClockSynced = false;
-            heardClockOffsetSec = null;
-            lastHeardAudioTime = 0;
             elapsedBeats = IDLE_PREVIEW_BEATS;
             score = 0;
             errors = 0;
@@ -1525,12 +1536,9 @@
             bestStreak = 0;
             hitEffects = [];
             hitZoneFlash = null;
-            hitPitchStreak = { uid: null, freq: 0, count: 0 };
-            wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-            lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
+            wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+            lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
             prevMicRms = 0;
-            micPitchHistory = [];
-            lastMicOnsetMs = 0;
 
             clearMetronomeDotClasses();
 
@@ -1547,15 +1555,14 @@
                 activeNotes.forEach(note => {
                     note.status = "pending";
                     note.sounded = false;
-                    note.audioScheduled = false;
                     note.fadedEffectSpawned = false;
                 });
-                schedulePrewarmExerciseBuffers();
             } else {
                 generateExerciseNotes();
             }
 
             updatePlayPauseButton();
+            updateProgressUI();
             drawScene();
 
             if (notify) {
@@ -1596,9 +1603,9 @@
         /**
          * Aplica les regles d'alteracions accidentals dins de cada compàs:
          * - Només mostra ♯ o ♭ la primera vegada que l'alçada (mateixa línia/espai i octava)
-         *   canvia a aquesta alteració dins del compàs.
+         *   canvia a aquesta alteració dins del compàs (evita repetir ♯/♭ innecessàriament).
          * - Mostra bequadre (♮) si una nota natural segueix una nota alterada del mateix grau
-         *   dins del compàs.
+         *   dins del compàs. Un cop cancel·lada, les següents naturals ja no porten ♮.
          * - Conserva intactes note.sharp i note.flat i desa el símbol visible a note.displayAccidental.
          */
         function applyMeasureAccidentals(notes) {
@@ -1670,7 +1677,6 @@
                             beamId: null,
                             status: "pending",
                             sounded: false,
-                            audioScheduled: false,
                             fadedEffectSpawned: false
                         });
                         prevNote = data;
@@ -1689,7 +1695,6 @@
                             beamId: currentBeamId,
                             status: "pending",
                             sounded: false,
-                            audioScheduled: false,
                             fadedEffectSpawned: false
                         });
                         prevNote = d1;
@@ -1706,7 +1711,6 @@
                             beamId: currentBeamId,
                             status: "pending",
                             sounded: false,
-                            audioScheduled: false,
                             fadedEffectSpawned: false
                         });
                         prevNote = d2;
@@ -1729,7 +1733,6 @@
                                 beamId: currentBeamId,
                                 status: "pending",
                                 sounded: false,
-                                audioScheduled: false,
                                 fadedEffectSpawned: false
                             });
                             prevNote = data;
@@ -1753,7 +1756,6 @@
                                 beamId: currentBeamId,
                                 status: "pending",
                                 sounded: false,
-                                audioScheduled: false,
                                 fadedEffectSpawned: false
                             });
                             prevNote = data;
@@ -1772,7 +1774,6 @@
                             beamId: null,
                             status: "pending",
                             sounded: false,
-                            audioScheduled: false,
                             fadedEffectSpawned: false
                         });
                         prevNote = data;
@@ -1782,7 +1783,6 @@
             }
 
             applyMeasureAccidentals(activeNotes);
-            schedulePrewarmExerciseBuffers();
         }
 
         // =========================================================================
@@ -1975,7 +1975,6 @@
                 // Exclusivitat enarmònica: desactiva el ♯/♭ germà del mateix trast
                 getEnharmonicSiblings(noteId).forEach(sib => selectedNotes.delete(sib.id));
                 selectedNotes.add(noteId);
-                ensureAudioContext();
                 playGuitarNote(note.freq, 0.92, {
                     string: note.string,
                     fret: note.fret,
@@ -2073,367 +2072,14 @@
         }
 
         // =========================================================================
-        // 7. PLANIFICADOR D'ÀUDIO (LOOKAHEAD), ANIMACIÓ, PRECOMPTE I EFECTES VISUALS
+        // 7. BUCLE D'ANIMACIÓ, PRECOMPTE, METRÒNOM I EFECTES VISUALS
         // =========================================================================
-        /**
-         * Obté la latència de sortida declarada pel sistema d'àudio (en segons).
-         */
-        function getReportedAudioLatencySec() {
-            if (!audioCtx) return 0;
-            const baseLat = (typeof audioCtx.baseLatency === "number" && Number.isFinite(audioCtx.baseLatency) && audioCtx.baseLatency > 0)
-                ? audioCtx.baseLatency
-                : 0;
-            const outLat = (typeof audioCtx.outputLatency === "number" && Number.isFinite(audioCtx.outputLatency) && audioCtx.outputLatency > 0)
-                ? audioCtx.outputLatency
-                : 0;
-            return Math.min(0.65, baseLat + outLat);
-        }
-
-        /**
-         * Estima l'instant exacte d'AudioContext que surt físicament per l'altaveu del mòbil,
-         * compensant la latència real del maquinari (getOutputTimestamp / outputLatency + baseLatency).
-         */
-        function sampleRawHeardAudioTime(nowPerfMs) {
-            if (!audioCtx) return null;
-            const curT = audioCtx.currentTime;
-            const reportedLat = getReportedAudioLatencySec();
-
-            if (typeof audioCtx.getOutputTimestamp === "function") {
-                try {
-                    const ts = audioCtx.getOutputTimestamp();
-                    if (
-                        ts &&
-                        Number.isFinite(ts.contextTime) &&
-                        Number.isFinite(ts.performanceTime) &&
-                        ts.contextTime > 0 &&
-                        ts.performanceTime > 0 &&
-                        Math.abs(nowPerfMs - ts.performanceTime) < 1500
-                    ) {
-                        let heard = ts.contextTime + (nowPerfMs - ts.performanceTime) / 1000;
-                        const impliedLat = curT - heard;
-                        if (impliedLat >= -0.025 && impliedLat <= 0.70) {
-                            if (reportedLat > 0.015 && impliedLat < reportedLat * 0.4) {
-                                heard -= (reportedLat - Math.max(0, impliedLat));
-                            }
-                            return Math.max(0, heard);
-                        }
-                    }
-                } catch (_) {}
-            }
-
-            let fallbackLat = reportedLat;
-            if (fallbackLat === 0) {
-                const isMobileDevice = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "") ||
-                    (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-                if (isMobileDevice) {
-                    fallbackLat = 0.055;
-                }
-            }
-            return Math.max(0, curT - fallbackLat);
-        }
-
-        /**
-         * Suavitza el rellotge real d'àudio amb performance.now() (PLL suau)
-         * per evitar salts de quantització al mòbil i mantenir el pas pel segment clavat al so.
-         */
-        function getHeardAudioTime(nowPerfMs = performance.now()) {
-            if (!audioCtx || audioCtx.state !== "running") return null;
-
-            const rawHeard = sampleRawHeardAudioTime(nowPerfMs);
-            if (rawHeard === null) return null;
-
-            const nowPerfSec = nowPerfMs / 1000;
-            const measuredOffset = rawHeard - nowPerfSec;
-
-            if (audioCtx.currentTime <= 0.001) {
-                heardClockOffsetSec = measuredOffset;
-                lastHeardAudioTime = rawHeard;
-                return rawHeard;
-            }
-
-            if (heardClockOffsetSec === null) {
-                heardClockOffsetSec = measuredOffset;
-                lastHeardAudioTime = rawHeard;
-                return rawHeard;
-            }
-
-            const err = measuredOffset - heardClockOffsetSec;
-            if (Math.abs(err) > 0.35) {
-                heardClockOffsetSec = measuredOffset;
-                lastHeardAudioTime = rawHeard;
-                return rawHeard;
-            }
-
-            const alpha = Math.abs(err) > 0.08 ? 0.18 : 0.10;
-            heardClockOffsetSec += err * alpha;
-
-            let est = Math.max(0, nowPerfSec + heardClockOffsetSec);
-            if (est < lastHeardAudioTime && (lastHeardAudioTime - est) < 0.25) {
-                est = lastHeardAudioTime;
-            }
-            lastHeardAudioTime = est;
-            return est;
-        }
-
-        /**
-         * Retorna la posició exacta en pulsacions sincronitzada amb el so real de sortida
-         * de Web Audio (compensant latència de mòbil i esperant l'arrencada del dispositiu d'àudio).
-         */
-        function getCurrentPlayheadBeat(bpmOverride = null) {
-            if (!isPlaying) return elapsedBeats;
-            const activeBpm = bpmOverride !== null ? bpmOverride : bpm;
-            const nowPerf = performance.now();
-
-            if (audioCtx && audioCtx.state === "running") {
-                if (!audioClockSynced) {
-                    const extraFallbackSec = Math.max(0, (nowPerf - fallbackAnchorMs) / 1000);
-                    audioAnchorBeat = fallbackAnchorBeat + extraFallbackSec * (activeBpm / 60);
-                    audioAnchorTime = audioCtx.currentTime + 0.065;
-                    heardClockOffsetSec = null;
-                    lastHeardAudioTime = 0;
-                    audioClockSynced = true;
-                    runAudioScheduler();
-                }
-                const heardTime = getHeardAudioTime(nowPerf);
-                if (heardTime !== null) {
-                    const deltaSec = Math.max(0, heardTime - audioAnchorTime);
-                    return audioAnchorBeat + deltaSec * (activeBpm / 60);
-                }
-                const deltaSec = Math.max(0, audioCtx.currentTime - audioAnchorTime);
-                return audioAnchorBeat + deltaSec * (activeBpm / 60);
-            }
-
-            // Mentre l'AudioContext mòbil s'està despertant, reté un instant l'inici visual perquè no s'avanci al so
-            if (audioCtx && (nowPerf - audioWaitStartMs) < 350) {
-                return fallbackAnchorBeat;
-            }
-
-            const fallbackElapsedSec = Math.max(0, (nowPerf - fallbackAnchorMs) / 1000);
-            return fallbackAnchorBeat + fallbackElapsedSec * (activeBpm / 60);
-        }
-
-        function startAudioScheduler() {
-            stopAudioScheduler();
-            scheduledAudioEvents = [];
-            const startBeat = elapsedBeats;
-            const nowPerf = performance.now();
-            audioWaitStartMs = nowPerf;
-            fallbackAnchorBeat = startBeat;
-            fallbackAnchorMs = audioCtx ? (nowPerf + 350) : (nowPerf + 65);
-            heardClockOffsetSec = null;
-            lastHeardAudioTime = 0;
-            lastScheduledMetroBeat = Math.floor(startBeat - 0.005);
-
-            if (audioCtx && audioCtx.state === "running") {
-                // Marge de 65 ms perquè la primera nota/clic surti estable fins i tot en mòbils
-                audioAnchorTime = audioCtx.currentTime + 0.065;
-                audioAnchorBeat = startBeat;
-                audioClockSynced = true;
-            } else {
-                audioClockSynced = false;
-                if (audioCtx && typeof audioCtx.resume === "function") {
-                    audioCtx.resume().then(() => {
-                        if (isPlaying && !audioClockSynced && audioCtx && audioCtx.state === "running") {
-                            const extraFallbackSec = Math.max(0, (performance.now() - fallbackAnchorMs) / 1000);
-                            audioAnchorBeat = fallbackAnchorBeat + extraFallbackSec * (bpm / 60);
-                            audioAnchorTime = audioCtx.currentTime + 0.065;
-                            heardClockOffsetSec = null;
-                            lastHeardAudioTime = 0;
-                            audioClockSynced = true;
-                            runAudioScheduler();
-                        }
-                    }).catch(() => {});
-                }
-            }
-
-            runAudioScheduler();
-            schedulerTimerId = setInterval(runAudioScheduler, AUDIO_SCHEDULER_MS);
-        }
-
-        function stopAudioScheduler() {
-            if (schedulerTimerId !== null) {
-                clearInterval(schedulerTimerId);
-                schedulerTimerId = null;
-            }
-            audioClockSynced = false;
-        }
-
-        function cancelPendingAudioEvents(filterFn = null) {
-            const nowT = audioCtx ? audioCtx.currentTime : 0;
-            const kept = [];
-            let maxUncancelledMetro = -999;
-
-            for (let i = 0; i < scheduledAudioEvents.length; i++) {
-                const ev = scheduledAudioEvents[i];
-                const shouldCancel = ev.audioTime > nowT + 0.008 && (!filterFn || filterFn(ev));
-                if (shouldCancel) {
-                    if (typeof ev.cancel === "function") ev.cancel();
-                    if (ev.kind === "note" && ev.note) {
-                        ev.note.audioScheduled = false;
-                    }
-                } else {
-                    if (ev.audioTime >= nowT - 0.5) {
-                        kept.push(ev);
-                    }
-                    if (ev.kind === "metro" && ev.beat > maxUncancelledMetro) {
-                        maxUncancelledMetro = ev.beat;
-                    }
-                }
-            }
-
-            scheduledAudioEvents = isPlaying ? kept : [];
-            if (isPlaying) {
-                if (maxUncancelledMetro > -999) {
-                    lastScheduledMetroBeat = Math.min(lastScheduledMetroBeat, maxUncancelledMetro);
-                } else {
-                    lastScheduledMetroBeat = Math.floor(getCurrentPlayheadBeat() - 0.005);
-                }
-            }
-        }
-
-        function reanchorAudioClock(prevBpm = bpm) {
-            const nowPerf = performance.now();
-            const curBeat = getCurrentPlayheadBeat(prevBpm);
-            const nowT = audioCtx ? audioCtx.currentTime : 0;
-            const kept = [];
-            let maxUncancelledMetro = Math.floor(curBeat - 0.005);
-
-            for (let i = 0; i < scheduledAudioEvents.length; i++) {
-                const ev = scheduledAudioEvents[i];
-                if (ev.audioTime > nowT + 0.008) {
-                    if (typeof ev.cancel === "function") ev.cancel();
-                    if (ev.kind === "note" && ev.note) {
-                        ev.note.audioScheduled = false;
-                    }
-                } else {
-                    if (ev.audioTime >= nowT - 0.5) kept.push(ev);
-                    if (ev.kind === "metro" && ev.beat > maxUncancelledMetro) {
-                        maxUncancelledMetro = ev.beat;
-                    }
-                }
-            }
-
-            scheduledAudioEvents = kept;
-            lastScheduledMetroBeat = maxUncancelledMetro;
-            elapsedBeats = curBeat;
-            fallbackAnchorBeat = curBeat;
-            fallbackAnchorMs = nowPerf;
-
-            if (audioCtx && audioCtx.state === "running") {
-                const heardNow = getHeardAudioTime(nowPerf);
-                audioAnchorBeat = curBeat;
-                if (heardNow !== null) {
-                    audioAnchorTime = heardNow < audioAnchorTime ? audioAnchorTime : heardNow;
-                } else {
-                    audioAnchorTime = nowT;
-                }
-                audioClockSynced = true;
-            } else {
-                audioClockSynced = false;
-            }
-
-            runAudioScheduler();
-        }
-
-        function runAudioScheduler() {
-            if (!isPlaying || !audioCtx || audioCtx.state !== "running") return;
-
-            const now = audioCtx.currentTime;
-            if (!audioClockSynced) {
-                const extraFallbackSec = Math.max(0, (performance.now() - fallbackAnchorMs) / 1000);
-                audioAnchorBeat = fallbackAnchorBeat + extraFallbackSec * (bpm / 60);
-                audioAnchorTime = now + 0.065;
-                heardClockOffsetSec = null;
-                lastHeardAudioTime = 0;
-                audioClockSynced = true;
-            }
-
-            const secPerBeat = 60 / bpm;
-            const lookaheadEndTime = now + AUDIO_LOOKAHEAD_SEC;
-            const lookaheadEndBeat = audioAnchorBeat + (lookaheadEndTime - audioAnchorTime) * (bpm / 60);
-            const totalBeats = timeSignature * measureCount;
-
-            // 1. Programa clics del precompte i metrònom amb precisió de mostra
-            const metroOn = Boolean(document.getElementById("metronomeToggle")?.checked);
-            const maxBeatToSchedule = Math.min(totalBeats - 1, Math.floor(lookaheadEndBeat + 1e-6));
-            for (let b = lastScheduledMetroBeat + 1; b <= maxBeatToSchedule; b++) {
-                const when = audioAnchorTime + (b - audioAnchorBeat) * secPerBeat;
-                if (when >= now - 0.025) {
-                    const safeWhen = Math.max(now, when);
-                    if (b < 0 && b >= -timeSignature) {
-                        const countNum = b + timeSignature + 1;
-                        const dotIdx = (countNum - 1) % timeSignature;
-                        const handle = playMetronomeClick(dotIdx === 0, safeWhen);
-                        scheduledAudioEvents.push({
-                            kind: "metro",
-                            isCountIn: true,
-                            beat: b,
-                            audioTime: safeWhen,
-                            cancel: handle?.cancel
-                        });
-                    } else if (b >= 0 && metroOn) {
-                        const beatInBar = b % timeSignature;
-                        const handle = playMetronomeClick(beatInBar === 0, safeWhen);
-                        scheduledAudioEvents.push({
-                            kind: "metro",
-                            isCountIn: false,
-                            beat: b,
-                            audioTime: safeWhen,
-                            cancel: handle?.cancel
-                        });
-                    }
-                }
-                lastScheduledMetroBeat = b;
-            }
-
-            // 2. Programa les notes guia de guitarra amb precisió de mostra
-            const guideOn = Boolean(document.getElementById("guideSoundToggle")?.checked);
-            if (guideOn) {
-                for (let i = 0; i < activeNotes.length; i++) {
-                    const note = activeNotes[i];
-                    if (note.audioScheduled) continue;
-                    if (note.beat > lookaheadEndBeat) break;
-
-                    const when = audioAnchorTime + (note.beat - audioAnchorBeat) * secPerBeat;
-                    if (when < now - 0.03) {
-                        note.audioScheduled = true;
-                        continue;
-                    }
-
-                    const safeWhen = Math.max(now, when);
-                    const fracBeat = note.beat - Math.floor(note.beat);
-                    const isDownbeat = Math.abs(fracBeat) < 0.01 && (Math.floor(note.beat) % timeSignature) === 0;
-                    const isOnBeat = Math.abs(fracBeat) < 0.01;
-                    const velocity = isDownbeat ? 1.0 : (isOnBeat ? 0.90 : 0.78);
-
-                    const handle = playGuitarNote(note.freq, note.duration * secPerBeat, {
-                        string: note.string,
-                        fret: note.fret,
-                        velocity,
-                        when: safeWhen
-                    });
-                    note.audioScheduled = true;
-                    scheduledAudioEvents.push({
-                        kind: "note",
-                        note,
-                        beat: note.beat,
-                        audioTime: safeWhen,
-                        cancel: handle?.cancel
-                    });
-                }
-            }
-
-            // Neteja periòdica d'esdeveniments ja reproduïts
-            if (scheduledAudioEvents.length > 24) {
-                scheduledAudioEvents = scheduledAudioEvents.filter(ev => ev.audioTime >= now - 0.5);
-            }
-        }
-
         function startAnimationLoop() {
             if (rafId !== null) return;
             rafId = requestAnimationFrame(animationLoop);
         }
-        function spawnHitEffect(x, y, color, isSuccess = false, isError = false, label = "") {
+
+        function spawnHitEffect(x, y, color, isSuccess = false, isError = false) {
             const count = (isSuccess || isError) ? 9 : 5;
             const particles = [];
             for (let i = 0; i < count; i++) {
@@ -2451,9 +2097,8 @@
                 color,
                 isSuccess,
                 isError,
-                label,
                 age: 0,
-                maxAge: isError ? 0.68 : (isSuccess ? 0.48 : 0.34),
+                maxAge: isError ? 0.62 : (isSuccess ? 0.48 : 0.34),
                 particles
             });
             if (!isPlaying && rafId === null) {
@@ -2485,8 +2130,6 @@
             isPlaying = false;
             isCountingIn = false;
             isRoundCompleted = true;
-            stopAudioScheduler();
-            cancelPendingAudioEvents();
             lastFrameTime = null;
 
             const totalBeats = timeSignature * measureCount;
@@ -2496,6 +2139,7 @@
             if (badge) badge.textContent = "Completat! 🎉";
 
             updatePlayPauseButton();
+            updateProgressUI();
 
             const hasMicScoring = micActive || score > 0 || errors > 0;
             const stats = hasMicScoring
@@ -2537,15 +2181,14 @@
             }
 
             if (isPlaying) {
-                // Reforça la planificació dins del bucle d'animació per si el mòbil frena setInterval
-                runAudioScheduler();
                 const totalBeats = timeSignature * measureCount;
-                elapsedBeats = getCurrentPlayheadBeat();
+                elapsedBeats += dt * (bpm / 60);
 
                 const currentBeatIdx = Math.floor(elapsedBeats);
+                const metroOn = Boolean(document.getElementById("metronomeToggle")?.checked);
                 const badge = document.getElementById("currentNoteBadge");
 
-                // Puntets visuals sincronitzats del precompte i metrònom
+                // Precompte i metrònom
                 if (elapsedBeats < 0) {
                     isCountingIn = true;
                     if (currentBeatIdx > lastMetronomeBeatIndex && currentBeatIdx >= -timeSignature) {
@@ -2553,6 +2196,7 @@
                         const countNum = currentBeatIdx + timeSignature + 1;
                         const dotIdx = (countNum - 1) % timeSignature;
                         pulseMetronomeDot(dotIdx, true);
+                        playMetronomeClick(dotIdx === 0);
                         if (badge) badge.textContent = `Precompte: ${countNum} ⏱`;
                     }
                 } else {
@@ -2561,16 +2205,30 @@
                         lastMetronomeBeatIndex = currentBeatIdx;
                         const beatInBar = currentBeatIdx % timeSignature;
                         pulseMetronomeDot(beatInBar, false);
+                        if (metroOn) {
+                            playMetronomeClick(beatInBar === 0);
+                        }
                     }
                 }
 
-                // Actualització visual de notes (l'àudio ja s'ha programat al rellotge Web Audio)
-                const micLatencyBeats = micActive ? getMicLatencyCompSec() * (bpm / 60) : 0;
+                // Dispara so de guia, estat de pas i feedback quan la nota arriba al centre del segment verd
+                const guideOn = Boolean(document.getElementById("guideSoundToggle")?.checked);
                 activeNotes.forEach(note => {
                     if (!note.sounded && elapsedBeats >= note.beat) {
                         note.sounded = true;
                         if (badge) {
                             badge.textContent = `♪ ${note.name} · Trast ${note.fret}`;
+                        }
+                        if (guideOn) {
+                            const fracBeat = note.beat - Math.floor(note.beat);
+                            const isDownbeat = Math.abs(fracBeat) < 0.01 && (Math.floor(note.beat) % timeSignature) === 0;
+                            const isOnBeat = Math.abs(fracBeat) < 0.01;
+                            const velocity = isDownbeat ? 1.0 : (isOnBeat ? 0.90 : 0.78);
+                            playGuitarNote(note.freq, note.duration * (60 / bpm), {
+                                string: note.string,
+                                fret: note.fret,
+                                velocity
+                            });
                         }
                     }
 
@@ -2584,13 +2242,15 @@
 
                     if (micActive && note.status === "pending") {
                         const { late } = getNoteMicWindow(note);
-                        if (elapsedBeats > note.beat + late + micLatencyBeats) {
+                        if (elapsedBeats > note.beat + late) {
                             markNoteError(note, null, null, true);
                         }
                     }
                 });
 
-                const endBeat = totalBeats + Math.max(0.42, (hitZoneLeftPx / Math.max(40, noteSpacingPx)) + 0.16) + micLatencyBeats;
+                updateProgressUI();
+
+                const endBeat = totalBeats + Math.max(0.42, (hitZoneLeftPx / Math.max(40, noteSpacingPx)) + 0.16);
                 if (elapsedBeats >= endBeat) {
                     finishExerciseRound();
                 }
@@ -2688,8 +2348,8 @@
             if (staffW < 520) {
                 lineSpacing = Math.max(11.5, Math.min(16, staffH / 18.2));
                 const noteHeadHalfW = lineSpacing * 0.55;
-                // Segment vertical una mica més ample per facilitar la lectura i la comprovació
-                const hitZoneHalfW = noteHeadHalfW + Math.max(11, lineSpacing * 0.80);
+                // Afegeix un marge subtil a cada banda perquè el segment superi lleugerament el cap de les notes
+                const hitZoneHalfW = noteHeadHalfW + Math.max(5, lineSpacing * 0.32);
                 clefX = 36;
                 timeSigX = 68;
                 hitZoneLeftPx = hitZoneHalfW;
@@ -2709,8 +2369,8 @@
                 const minLs = isShortCanvas ? 11.5 : 16;
                 lineSpacing = Math.max(minLs, Math.min(18.5, staffH / 17.4));
                 const noteHeadHalfW = lineSpacing * 0.55;
-                // Segment vertical una mica més ample per facilitar la lectura i la comprovació
-                const hitZoneHalfW = noteHeadHalfW + Math.max(13, lineSpacing * 0.90);
+                // Afegeix un marge subtil a cada banda perquè el segment superi lleugerament el cap de les notes
+                const hitZoneHalfW = noteHeadHalfW + Math.max(5, lineSpacing * 0.32);
                 clefX = isShortCanvas ? 40 : 46;
                 timeSigX = isShortCanvas ? 78 : 88;
                 hitZoneLeftPx = hitZoneHalfW;
@@ -2748,13 +2408,15 @@
 
         /**
          * Dibuixa el segment verd semitransparent d'encert centrat a hitZoneX.
+         * S'il·lumina lleugerament quan hi ha una nota pendent dins seu i fa un flaix
+         * verd o vermell en detectar un encert o error pel micròfon.
          */
         function drawHitZoneSegment(context, topLineY, bottomY) {
             const { leftX, width } = getHitZoneBounds();
             const segTopY = Math.max(8, topLineY - lineSpacing * 1.45);
             const segBottomY = Math.min(staffH - 8, bottomY + lineSpacing * 3.85);
             const segH = Math.max(40, segBottomY - segTopY);
-            const cornerR = Math.min(10, width * 0.28);
+            const cornerR = Math.min(8, width * 0.38);
 
             const hasPendingInside = isPlaying && elapsedBeats >= 0 && activeNotes.some(n => {
                 if (n.status !== "pending") return false;
@@ -3008,11 +2670,13 @@
         }
 
         /**
-         * Dibuixa el xifrat de compàs (2/4, 3/4 o 4/4) centrat verticalment al pentagrama.
+         * Dibuixa el xifrat de compàs (2/4, 3/4 o 4/4) centrat verticalment al pentagrama,
+         * amb el numerador entre la 3a i 5a línia i el denominador entre la 1a i 3a línia.
          */
         function drawTimeSignature(context, x, bottomY, ls, topNum) {
             const drawCenteredDigit = (text, centerY) => {
                 const metrics = context.measureText(text);
+                // Compensa l'alçada real del glif per centrar la tinta exactament sobre les línies
                 const drawY = (
                     typeof metrics.actualBoundingBoxAscent === "number" &&
                     typeof metrics.actualBoundingBoxDescent === "number"
@@ -3024,6 +2688,7 @@
 
             context.save();
             context.fillStyle = "#0f172a";
+            // Tipografia serif amb xifres alineades (evitant els descenders de Georgia)
             context.font = `700 ${Math.round(ls * 2.6)}px 'Times New Roman', 'Liberation Serif', 'DejaVu Serif', serif`;
             context.textAlign = "center";
             context.textBaseline = "alphabetic";
@@ -3060,6 +2725,10 @@
             context.restore();
         }
 
+        /**
+         * Dibuixa el nom de la nota (sense vora) i la digitació (sense cercle de fons)
+         * a sobre del pentagrama, adaptant-se a l'alçada en mòbil horitzontal.
+         */
         function drawNoteLabelsAbove(context, x, note, headColor, showNames, showFingering, alpha) {
             if ((!showNames && !showFingering) || alpha <= 0.01) return;
 
@@ -3101,6 +2770,9 @@
             context.restore();
         }
 
+        /**
+         * Dibuixa les línies addicionals inferiors (fins Mi2) i superiors (La♭4).
+         */
         function drawLedgerLines(context, x, step, headRx) {
             context.save();
             context.strokeStyle = "#475569";
@@ -3128,6 +2800,9 @@
             context.restore();
         }
 
+        /**
+         * Dibuixa un sostingut (♯) vectorial sempre en negre.
+         */
         function drawSharpSymbol(context, x, y, ls) {
             const h = ls * 0.62;
             const w = ls * 0.28;
@@ -3154,6 +2829,9 @@
             context.restore();
         }
 
+        /**
+         * Dibuixa un bemoll (♭) vectorial sempre en negre.
+         */
         function drawFlatSymbol(context, x, y, ls) {
             context.save();
             context.strokeStyle = "#0f172a";
@@ -3179,6 +2857,9 @@
             context.restore();
         }
 
+        /**
+         * Dibuixa un bequadre (♮) vectorial sempre en negre.
+         */
         function drawNaturalSymbol(context, x, y, ls) {
             const halfW = ls * 0.20;
             const stemW = Math.max(1.35, ls * 0.095);
@@ -3195,9 +2876,11 @@
             context.save();
             context.fillStyle = "#0f172a";
 
+            // Pals verticals (l'esquerre sobresurt per dalt, el dret per baix)
             context.fillRect(xL, stemTop, stemW, (botLeftY + beamH * 0.5) - stemTop);
             context.fillRect(xR - stemW, topRightY - beamH * 0.5, stemW, stemBot - (topRightY - beamH * 0.5));
 
+            // Barra inclinada superior
             context.beginPath();
             context.moveTo(xL, topLeftY - beamH * 0.5);
             context.lineTo(xR, topRightY - beamH * 0.5);
@@ -3206,6 +2889,7 @@
             context.closePath();
             context.fill();
 
+            // Barra inclinada inferior
             context.beginPath();
             context.moveTo(xL, botLeftY - beamH * 0.5);
             context.lineTo(xR, botRightY - beamH * 0.5);
@@ -3217,12 +2901,19 @@
             context.restore();
         }
 
+        /**
+         * Obté el color del cap de la nota segons l'estat (encert/error/color configurat).
+         */
         function getNoteHeadColor(note) {
             if (note.status === "hit") return "#16a34a";
             if (note.status === "missed") return "#ef4444";
             return noteColors[note.id] || BLACK_NOTE_COLOR;
         }
 
+        /**
+         * Dibuixa una nota individual (blanca, negra o corxera solta) al pentagrama.
+         * Pliques, corxets i alteracions sempre en negre; color només al cap de la nota i nom.
+         */
         function drawNoteOnStaff(context, note, showNames, showFingering) {
             const { leftX: segLeftX } = getHitZoneBounds();
             const x = hitZoneX + (note.beat - elapsedBeats) * noteSpacingPx;
@@ -3251,6 +2942,7 @@
                 drawNaturalSymbol(context, x - headRx - 10.5, y, lineSpacing);
             }
 
+            // Plica sempre en negre (dibuixada abans perquè el cap de la nota quedi per sobre)
             const stemUp = note.step < 4;
             const baseStemLen = lineSpacing * 3.15;
             const middleLineY = stepToY(4);
@@ -3272,6 +2964,7 @@
             context.lineTo(stemX, stemEndY);
             context.stroke();
 
+            // Banderola sempre en negre si mai hi ha una corxera aïllada
             if (note.type === "eighth") {
                 context.beginPath();
                 context.fillStyle = "#0f172a";
@@ -3288,12 +2981,14 @@
                 context.fill();
             }
 
+            // Cap de la nota dibuixat per sobre de la plica per a una lectura més neta
             context.save();
             context.translate(x, y);
             context.rotate(-0.31);
             context.beginPath();
             context.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
             if (note.type === "half") {
+                // Interior transparent per veure la línia del pentagrama i les línies addicionals a través
                 context.lineWidth = 3;
                 context.strokeStyle = headColor;
                 context.stroke();
@@ -3306,6 +3001,11 @@
             context.restore();
         }
 
+        /**
+         * Dibuixa un grup de notes unides per barra: parella de corxeres (2),
+         * treset de corxeres amb número "3" (3) o grup de semicorxeres amb doble barra (4).
+         * Les pliques, les barres d'unió, el "3" i les alteracions sempre en negre.
+         */
         function drawBeamedGroup(context, group, showNames, showFingering) {
             if (!Array.isArray(group) || group.length === 0) return;
             if (group.length === 1) {
@@ -3332,6 +3032,7 @@
             const stemLen = isSixteenth ? lineSpacing * 3.45 : lineSpacing * 3.1;
             const middleLineY = stepToY(4);
 
+            // Inclinació suau i limitada de la barra d'unió evitant tallar caps intermedis
             const maxSlopeDiff = lineSpacing * 0.9;
             const clampedDeltaY = Math.max(-maxSlopeDiff, Math.min(maxSlopeDiff, (ys[groupLen - 1] - ys[0]) * 0.42));
             const avgY = ys.reduce((acc, y) => acc + y, 0) / groupLen;
@@ -3414,6 +3115,7 @@
 
             const stemXs = xs.map(x => stemUp ? (x + headRx - 1.2) : (x - headRx + 1.2));
 
+            // Pliques, barres d'unió i número de treset sempre en negre, dibuixats abans dels caps
             context.save();
             context.beginPath();
             context.rect(segLeftX - 18, 0, staffW - (segLeftX - 18) + 80, staffH);
@@ -3442,6 +3144,7 @@
                 const startX = stemXs[0] - 0.8;
                 const endX = stemXs[groupLen - 1] + 0.8;
 
+                // Barra principal
                 context.beginPath();
                 context.moveTo(startX, endYFirst);
                 context.lineTo(endX, endYLast);
@@ -3450,6 +3153,7 @@
                 context.closePath();
                 context.fill();
 
+                // Segona barra per a les semicorxeres
                 if (isSixteenth) {
                     const innerShift = stemUp ? 7.4 : -7.4;
                     context.beginPath();
@@ -3462,6 +3166,7 @@
                 }
             }
 
+            // Indicador "3" centrat a la part exterior de la barra per als tresets
             if (isTriplet) {
                 const midX = (stemXs[0] + stemXs[groupLen - 1]) / 2;
                 const midBeamY = (endYFirst + endYLast) / 2;
@@ -3483,6 +3188,7 @@
 
             context.restore();
 
+            // Caps de nota dibuixats per sobre de les pliques
             for (let i = 0; i < groupLen; i++) {
                 drawHead(group[i], xs[i], ys[i], alphas[i]);
             }
@@ -3514,35 +3220,21 @@
                 if (fx.isError) {
                     context.globalAlpha = alpha;
                     context.fillStyle = "#dc2626";
-                    context.font = "700 18px 'Fredoka', 'Nunito', sans-serif";
+                    context.font = "700 20px 'Fredoka', 'Nunito', sans-serif";
                     context.textAlign = "center";
                     context.textBaseline = "middle";
-                    const errText = fx.label ? `✕ ${fx.label}` : "✕";
-                    context.fillText(errText, fx.x, fx.y - 4 - progress * 16);
+                    context.fillText("✕", fx.x, fx.y - 4 - progress * 16);
                 }
                 context.restore();
             });
         }
 
         // =========================================================================
-        // 9. MICRÒFON I DETECCIÓ D'ALTURA EN TEMPS REAL (FILTRATGE + YIN + GOERTZEL)
+        // 9. MICRÒFON I DETECCIÓ D'ALTURA EN TEMPS REAL (YIN / CMNDF + ERRORS)
         // =========================================================================
-        /**
-         * Calcula la compensació real de latència entre el pols audible i l'anàlisi
-         * de freqüència del micròfon (mòbil vs. ordinador).
-         */
-        function getMicLatencyCompSec() {
-            const isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "") ||
-                (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-            const baseLat = (audioCtx && Number.isFinite(audioCtx.baseLatency) && audioCtx.baseLatency > 0)
-                ? audioCtx.baseLatency
-                : 0;
-            const extraDspAndInput = isMobile ? 0.088 : 0.058;
-            return Math.min(0.24, Math.max(0.085, baseLat + extraDspAndInput));
-        }
-
         async function toggleMicrophone() {
             const btn = document.getElementById("micBtn");
+            const readout = document.getElementById("micReadout");
 
             if (micActive) {
                 stopMicrophone();
@@ -3568,14 +3260,13 @@
             try {
                 ensureAudioContext();
 
+                // Primer demanem àudio pur (ideal per a guitarra); si el mòbil rebutja les restriccions, fem fallback a { audio: true }
                 try {
                     micStream = await navigator.mediaDevices.getUserMedia({
                         audio: {
                             echoCancellation: false,
                             noiseSuppression: false,
-                            autoGainControl: false,
-                            channelCount: { ideal: 1 },
-                            latency: { ideal: 0 }
+                            autoGainControl: false
                         }
                     });
                 } catch (constraintErr) {
@@ -3583,70 +3274,30 @@
                     if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
                         throw constraintErr;
                     }
-                    try {
-                        micStream = await navigator.mediaDevices.getUserMedia({
-                            audio: {
-                                echoCancellation: false,
-                                noiseSuppression: false,
-                                autoGainControl: false
-                            }
-                        });
-                    } catch (fallbackErr) {
-                        const fName = fallbackErr?.name || "";
-                        if (fName === "NotAllowedError" || fName === "PermissionDeniedError" || fName === "SecurityError") {
-                            throw fallbackErr;
-                        }
-                        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    }
+                    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 }
 
                 if (audioCtx && audioCtx.state === "suspended") {
                     await audioCtx.resume().catch(() => {});
                 }
 
-                // Cadena de filtratge: 60 Hz (passa-alts) -> 50 Hz (notch hum europeu) -> 1600 Hz (preserva harmònics 1–5)
-                micSourceNode = audioCtx.createMediaStreamSource(micStream);
-                micHighPass = audioCtx.createBiquadFilter();
-                micHighPass.type = "highpass";
-                micHighPass.frequency.value = 60;
-                micHighPass.Q.value = 0.707;
-
-                micNotch50 = audioCtx.createBiquadFilter();
-                micNotch50.type = "notch";
-                micNotch50.frequency.value = 50;
-                micNotch50.Q.value = 8;
-
-                micLowPass = audioCtx.createBiquadFilter();
-                micLowPass.type = "lowpass";
-                micLowPass.frequency.value = 1600;
-                micLowPass.Q.value = 0.707;
-
+                const source = audioCtx.createMediaStreamSource(micStream);
                 micAnalyser = audioCtx.createAnalyser();
+                // 4096 mostres permeten capturar múltiples cicles complets fins i tot a la 6a corda (Mi2 = 82,4 Hz)
                 micAnalyser.fftSize = 4096;
-
-                micSourceNode.connect(micHighPass);
-                micHighPass.connect(micNotch50);
-                micNotch50.connect(micLowPass);
-                micLowPass.connect(micAnalyser);
+                source.connect(micAnalyser);
 
                 micBuffer = new Float32Array(micAnalyser.fftSize);
                 micActive = true;
                 prevMicRms = 0;
-                micNoiseFloor = 0.003;
-                micPitchHistory = [];
-                lastMicOnsetMs = 0;
-                hitPitchStreak = { uid: null, freq: 0, count: 0 };
-                wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-                lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
+                wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+                lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
 
                 // Desconnecta automàticament el so de guia perquè no interfereixi amb la detecció
                 const guideToggle = document.getElementById("guideSoundToggle");
                 if (guideToggle && guideToggle.checked) {
                     guideToggle.checked = false;
                     guideSoundDisabledByMic = true;
-                    if (isPlaying) {
-                        cancelPendingAudioEvents(ev => ev.kind === "note");
-                    }
                 } else {
                     guideSoundDisabledByMic = false;
                 }
@@ -3655,8 +3306,12 @@
                     btn.innerHTML = "⏹ Desactivar micròfon";
                     btn.className = "min-h-[40px] bg-rose-500 hover:bg-rose-600 active:scale-95 text-white text-xs sm:text-sm font-bold py-1.5 px-3.5 sm:px-4 rounded-full shadow-sm transition cursor-pointer";
                 }
+                if (readout) {
+                    readout.classList.remove("hidden");
+                    setMicReadoutFeedback("🎤 Escoltant...", "neutral");
+                }
 
-                micTimerId = setInterval(analyzeMicrophone, MIC_POLL_INTERVAL_MS);
+                micTimerId = setInterval(analyzeMicrophone, 45);
                 showToast(
                     guideSoundDisabledByMic
                         ? "🎤 Micròfon activat! (So guia pausat)"
@@ -3697,17 +3352,10 @@
                 clearInterval(micTimerId);
                 micTimerId = null;
             }
-            try {
-                if (micSourceNode) micSourceNode.disconnect();
-                if (micHighPass) micHighPass.disconnect();
-                if (micNotch50) micNotch50.disconnect();
-                if (micLowPass) micLowPass.disconnect();
-            } catch (_) {}
-            micSourceNode = null;
-            micHighPass = null;
-            micNotch50 = null;
-            micLowPass = null;
-
+            if (micFeedbackTimer !== null) {
+                clearTimeout(micFeedbackTimer);
+                micFeedbackTimer = null;
+            }
             if (micStream) {
                 micStream.getTracks().forEach(t => t.stop());
                 micStream = null;
@@ -3715,181 +3363,283 @@
             micAnalyser = null;
             micBuffer = null;
             prevMicRms = 0;
-            micPitchHistory = [];
-            lastMicOnsetMs = 0;
-            hitPitchStreak = { uid: null, freq: 0, count: 0 };
-            wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-            lastEvaluatedNote = { freq: 0, noteBeat: -999, evalTimeMs: -99999, minRmsSince: 0, peakRms: 0 };
+            wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+            lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
 
             // Restaura el so de guia si s'havia pausat automàticament en activar el micròfon
             if (guideSoundDisabledByMic) {
                 const guideToggle = document.getElementById("guideSoundToggle");
-                if (guideToggle) {
-                    guideToggle.checked = true;
-                    if (isPlaying) {
-                        const curBeat = getCurrentPlayheadBeat();
-                        activeNotes.forEach(n => {
-                            if (n.beat >= curBeat - 0.01 && !n.sounded) {
-                                n.audioScheduled = false;
-                            }
-                        });
-                        runAudioScheduler();
-                    }
-                }
+                if (guideToggle) guideToggle.checked = true;
                 guideSoundDisabledByMic = false;
             }
 
             const btn = document.getElementById("micBtn");
+            const readout = document.getElementById("micReadout");
             if (btn) {
-                btn.style.boxShadow = "";
                 btn.innerHTML = "🎤 Activar micròfon";
                 btn.className = "min-h-[40px] bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white text-xs sm:text-sm font-bold py-1.5 px-3.5 sm:px-4 rounded-full shadow-sm transition cursor-pointer";
             }
+            if (readout) {
+                readout.classList.add("hidden");
+                readout.className = "hidden bg-indigo-50 border border-indigo-200 text-indigo-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold";
+            }
         }
 
-        function getNoteMicWindow(note) {
-            const beatsPerSec = bpm / 60;
-            const visualHalfBeat = hitZoneLeftPx / Math.max(40, noteSpacingPx);
-            const dur = note.duration || 1;
-            const baseEarly = Math.max(visualHalfBeat, 0.13 * beatsPerSec);
-            const baseLate = Math.max(visualHalfBeat * 1.15, 0.19 * beatsPerSec);
+        function setMicReadoutFeedback(text, kind = "neutral", holdMs = 0) {
+            const readout = document.getElementById("micReadout");
+            if (!readout) return;
 
-            const earlyCap = dur <= 0.35 ? dur * 0.56 : Math.min(0.46, dur * 0.48);
-            const lateCap = dur <= 0.35 ? dur * 0.84 : Math.min(0.62, dur * 0.65);
+            if (micFeedbackTimer !== null && holdMs === 0 && kind === "neutral") {
+                return;
+            }
+            if (micFeedbackTimer !== null) {
+                clearTimeout(micFeedbackTimer);
+                micFeedbackTimer = null;
+            }
 
-            return {
-                early: Math.min(Math.max(0.14, baseEarly), Math.max(0.15, earlyCap)),
-                late: Math.min(Math.max(0.20, baseLate), Math.max(0.22, lateCap))
+            const classesByKind = {
+                hit: "bg-emerald-50 border border-emerald-300 text-emerald-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold",
+                error: "bg-red-50 border border-red-300 text-red-700 px-3 py-1 rounded-full text-xs sm:text-sm font-bold",
+                neutral: "bg-indigo-50 border border-indigo-200 text-indigo-800 px-3 py-1 rounded-full text-xs sm:text-sm font-bold"
             };
+            readout.className = classesByKind[kind] || classesByKind.neutral;
+            readout.textContent = text;
+
+            if (holdMs > 0) {
+                micFeedbackTimer = setTimeout(() => {
+                    micFeedbackTimer = null;
+                    if (micActive) {
+                        readout.className = classesByKind.neutral;
+                    }
+                }, holdMs);
+            }
         }
 
-        function findClosestNoteByFreq(freq) {
-            let best = null;
-            let bestCents = Infinity;
+        /**
+         * Calcula la finestra rítmica exactament alineada amb el pas del cap de la nota
+         * pel segment verd, evitant qualsevol solapament entre notes ràpides consecutives.
+         */
+        function getNoteMicWindow(note) {
+            const safeSpacing = Math.max(40, noteSpacingPx);
+            const noteHeadHalfW = lineSpacing * 0.55;
+            let early = (hitZoneRightPx + noteHeadHalfW) / safeSpacing;
+            let late = (hitZoneLeftPx + noteHeadHalfW) / safeSpacing;
+
+            // Garanteix que una nota ràpida (corxera, treset o semicorxera) surti abans que entri la següent
+            if (note) {
+                const idx = activeNotes.indexOf(note);
+                if (idx > 0) {
+                    const prevGap = note.beat - activeNotes[idx - 1].beat;
+                    if (prevGap > 0) early = Math.min(early, prevGap * 0.46);
+                }
+                if (idx >= 0 && idx < activeNotes.length - 1) {
+                    const nextGap = activeNotes[idx + 1].beat - note.beat;
+                    if (nextGap > 0) late = Math.min(late, nextGap * 0.46);
+                }
+            }
+
+            return { early, late };
+        }
+
+        /**
+         * Registra una nota errada (nota equivocada o nota no tocada a temps).
+         */
+        function markNoteError(note, detectedNote = null, detectedFreq = null, showVisual = true) {
+            if (!note || note.status !== "pending") return;
+
+            note.status = "missed";
+            errors += 1;
+            streak = 0;
+            wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+
+            if (detectedFreq !== null) {
+                lastEvaluatedNote = { freq: detectedFreq, beat: elapsedBeats, noteBeat: note.beat, rms: prevMicRms };
+            }
+
+            const errorEl = document.getElementById("errorDisplay");
+            const streakEl = document.getElementById("streakDisplay");
+            if (errorEl) errorEl.textContent = String(errors);
+            if (streakEl) streakEl.textContent = "0";
+
+            if (showVisual) {
+                const { leftX } = getHitZoneBounds();
+                const rawX = hitZoneX + (note.beat - elapsedBeats) * noteSpacingPx;
+                const effectX = Math.max(leftX, Math.min(staffW - 24, rawX));
+                spawnHitEffect(effectX, stepToY(note.step), "#ef4444", false, true);
+                triggerHitZoneFlash("#ef4444");
+
+                if (detectedNote) {
+                    setMicReadoutFeedback(`❌ ${detectedNote.name} (calia ${note.name})`, "error", 550);
+                } else {
+                    setMicReadoutFeedback(`❌ Falta ${note.name}`, "error", 480);
+                }
+            }
+        }
+
+        function analyzeMicrophone() {
+            if (!micActive || !micAnalyser || !micBuffer || !audioCtx) return;
+
+            micAnalyser.getFloatTimeDomainData(micBuffer);
+
+            const { freq, rms } = detectPitchYIN(micBuffer, audioCtx.sampleRate);
+            const isOnset = rms > Math.max(0.022, prevMicRms * 1.38);
+            prevMicRms = rms;
+
+            if (!Number.isFinite(freq) || freq < 72 || freq > 480) {
+                wrongNoteTracker.count = 0;
+                return;
+            }
+
+            // Troba totes les notes pendents que ara mateix són dins l'amplada del segment verd
+            const pendingInSegment = (isPlaying && elapsedBeats >= 0)
+                ? activeNotes.filter(n => {
+                    if (n.status !== "pending") return false;
+                    const { early, late } = getNoteMicWindow(n);
+                    return elapsedBeats >= n.beat - early && elapsedBeats <= n.beat + late;
+                })
+                : [];
+
+            // Prioritza una nota pendent dins el segment que coincideixi amb el so detectat; si no, la primera
+            const matchingPending = pendingInSegment.find(
+                n => Math.abs(12 * Math.log2(freq / n.freq)) <= 0.56
+            );
+            const targetPending = matchingPending || pendingInSegment[0] || null;
+
+            // Troba la nota més propera prioritzant la selecció activa i l'enarmonia de l'objectiu
+            let closest = null;
+            let bestDiff = Infinity;
             for (let i = 0; i < ALL_NOTES.length; i++) {
                 const n = ALL_NOTES[i];
-                const cents = Math.abs(1200 * Math.log2(freq / n.freq));
-                if (cents < bestCents) {
-                    bestCents = cents;
-                    best = n;
+                const diff = Math.abs(12 * Math.log2(freq / n.freq));
+                const isPreferred = (targetPending && n.id === targetPending.id) || selectedNotes.has(n.id);
+                const adjustedDiff = diff - (isPreferred ? 0.01 : 0);
+                if (adjustedDiff < bestDiff) {
+                    bestDiff = adjustedDiff;
+                    closest = n;
                 }
             }
-            return bestCents <= 65 ? best : null;
-        }
 
-        /**
-         * Calcula l'energia espectral a una freqüència concreta (Goertzel amb finestra de Hann)
-         * per distingir fonamentals reals dels harmònics en micròfons petits de mòbil i portàtil.
-         */
-        function goertzelPower(buffer, startIdx, length, sampleRate, targetFreq) {
-            if (targetFreq <= 0 || targetFreq >= sampleRate * 0.48 || length < 16) return 0;
-            const omega = (2 * Math.PI * targetFreq) / sampleRate;
-            const coeff = 2 * Math.cos(omega);
-            const invLenMinus1 = 1 / (length - 1);
-            let q1 = 0;
-            let q2 = 0;
-            for (let i = 0; i < length; i++) {
-                const hann = 0.5 * (1 - Math.cos(2 * Math.PI * i * invLenMinus1));
-                const x = buffer[startIdx + i] * hann;
-                const q0 = coeff * q1 - q2 + x;
-                q2 = q1;
-                q1 = q0;
-            }
-            return Math.max(0, q1 * q1 + q2 * q2 - q1 * q2 * coeff);
-        }
-
-        /**
-         * Verifica mitjançant harmònics imparells si YIN ha saltat una octava o dotzena
-         * en les cordes greus (Mi2–Re3).
-         */
-        function resolveOctaveWithHarmonics(rawBuffer, startIdx, rawLen, sampleRate, yinFreq) {
-            if (yinFreq < 148 || yinFreq > 520) return yinFreq;
-
-            const p1 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, yinFreq);
-            if (p1 <= 1e-10) return yinFreq;
-
-            const fHalf = yinFreq * 0.5;
-            if (fHalf >= 76) {
-                const pSub1 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fHalf);
-                const pSub3 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fHalf * 3);
-                const pSub5 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fHalf * 5);
-
-                if (pSub1 > p1 * 0.40 && pSub3 > p1 * 0.08) return fHalf;
-                if (pSub3 > p1 * 0.36 && pSub5 > p1 * 0.08) return fHalf;
+            if (closest) {
+                setMicReadoutFeedback(`🎤 ${closest.name} (${Math.round(freq)} Hz)`, "neutral");
             }
 
-            const fThird = yinFreq / 3;
-            if (fThird >= 76 && fThird <= 165) {
-                const pT1 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fThird);
-                const pT2 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fThird * 2);
-                const pT4 = goertzelPower(rawBuffer, startIdx, rawLen, sampleRate, fThird * 4);
-
-                if (pT1 > p1 * 0.30 && pT2 > p1 * 0.16) return fThird;
-                if (pT2 > p1 * 0.42 && pT4 > p1 * 0.14) return fThird;
+            if (!targetPending) {
+                wrongNoteTracker.count = 0;
+                return;
             }
 
-            return yinFreq;
-        }
+            const semitoneErr = Math.abs(12 * Math.log2(freq / targetPending.freq));
+            const matchesPrevPitch = lastEvaluatedNote.freq > 0 &&
+                (elapsedBeats - lastEvaluatedNote.beat) < 1.5 &&
+                Math.abs(12 * Math.log2(freq / lastEvaluatedNote.freq)) <= 0.60;
 
-        /**
-         * Algorisme YIN (CMNDF) millorat per a guitarra en mòbil i ordinador:
-         * - Delmat normalitzat a ~22–24 kHz (rendiment constant fins i tot a 96 kHz)
-         * - Finestra alineada al final del buffer (mínima latència)
-         * - Rescat de subharmònics CMNDF + verificació harmònica Goertzel
-         * - Interpolació parabòlica sub-mostra
-         */
-        function detectPitchYIN(buffer, sampleRate, minFreq = 72, maxFreq = 500) {
-            const totalLen = buffer.length;
-            const desiredRawLen = Math.min(totalLen, Math.max(2048, Math.round(sampleRate * 0.064)));
-            const startIdx = totalLen - desiredRawLen;
-
-            const decFactor = Math.max(2, Math.round(sampleRate / 24000));
-            const decimatedLen = Math.floor(desiredRawLen / decFactor);
-            const effSr = sampleRate / decFactor;
-            const work = new Float32Array(decimatedLen);
-            let mean = 0;
-            const invDec = 1 / decFactor;
-            for (let i = 0; i < decimatedLen; i++) {
-                const base = startIdx + i * decFactor;
-                let acc = 0;
-                for (let k = 0; k < decFactor; k++) {
-                    acc += buffer[base + k];
+            if (semitoneErr <= 0.56) {
+                // Si dues notes seguides tenen la mateixa altura, espera un nou atac o arribar al temps exacte
+                if (matchesPrevPitch && !isOnset && elapsedBeats < targetPending.beat - 0.04) {
+                    return;
                 }
-                const val = acc * invDec;
-                work[i] = val;
-                mean += val;
+
+                targetPending.status = "hit";
+                score += 1;
+                streak += 1;
+                if (streak > bestStreak) bestStreak = streak;
+                wrongNoteTracker = { uid: null, freq: 0, count: 0 };
+                lastEvaluatedNote = { freq, beat: elapsedBeats, noteBeat: targetPending.beat, rms };
+
+                const scoreEl = document.getElementById("scoreDisplay");
+                const streakEl = document.getElementById("streakDisplay");
+                if (scoreEl) scoreEl.textContent = String(score);
+                if (streakEl) streakEl.textContent = String(streak);
+
+                const { leftX } = getHitZoneBounds();
+                const rawX = hitZoneX + (targetPending.beat - elapsedBeats) * noteSpacingPx;
+                const effectX = Math.max(leftX, Math.min(staffW - 24, rawX));
+                spawnHitEffect(effectX, stepToY(targetPending.step), "#16a34a", true, false);
+                triggerHitZoneFlash("#16a34a");
+                setMicReadoutFeedback(`✅ ${targetPending.name} (${Math.round(freq)} Hz)`, "hit", 480);
+            } else if (semitoneErr >= 0.72) {
+                // Si aquest mateix so acaba d'encertar una nota posterior dins el segment, deixem que l'anterior caduqui en sortir
+                if (matchesPrevPitch && targetPending.beat < lastEvaluatedNote.noteBeat) {
+                    wrongNoteTracker.count = 0;
+                    return;
+                }
+
+                // Evita penalitzar la nota nova si només ressona la cua de la nota anterior sense nou atac
+                const tailGrace = Math.min(0.16, targetPending.duration * 0.24);
+                const isPrevTail = matchesPrevPitch && !isOnset && elapsedBeats < targetPending.beat + tailGrace;
+                if (isPrevTail) {
+                    wrongNoteTracker.count = 0;
+                    return;
+                }
+
+                // Requereix 2 lectures consecutives estables (~90 ms) per evitar falsos errors durant el transitori d'atac
+                const sameWrongPitch = wrongNoteTracker.uid === targetPending.uid &&
+                    wrongNoteTracker.freq > 0 &&
+                    Math.abs(12 * Math.log2(freq / wrongNoteTracker.freq)) <= 0.65;
+
+                if (sameWrongPitch) {
+                    wrongNoteTracker.count += 1;
+                } else {
+                    wrongNoteTracker = { uid: targetPending.uid, freq, count: 1 };
+                }
+
+                if (wrongNoteTracker.count >= 2) {
+                    markNoteError(targetPending, closest, freq, true);
+                }
+            } else {
+                wrongNoteTracker.count = 0;
             }
-            mean /= decimatedLen;
-            for (let i = 0; i < decimatedLen; i++) {
-                work[i] -= mean;
+        }
+
+        /**
+         * Algorisme YIN (Cumulative Mean Normalized Difference Function) optimitzat per a guitarra:
+         * evita errors d'octava a les cordes greus (5a i 6a), rebutja sorolls no periòdics (com clics
+         * del metrònom) i afina la freqüència amb interpolació parabòlica.
+         */
+        function detectPitchYIN(buffer, sampleRate) {
+            const SIZE = buffer.length;
+            let rms = 0;
+            for (let i = 0; i < SIZE; i++) {
+                rms += buffer[i] * buffer[i];
+            }
+            rms = Math.sqrt(rms / SIZE);
+            if (rms < 0.012) {
+                return { freq: -1, rms, confidence: 0 };
             }
 
-            const minTau = Math.max(2, Math.floor(effSr / maxFreq));
-            const maxTau = Math.min(Math.floor(decimatedLen * 0.48), Math.ceil(effSr / minFreq));
-            const halfLen = Math.min(Math.round(effSr * 0.032), decimatedLen - maxTau);
-            if (maxTau <= minTau || halfLen < 128) return null;
+            const minFreq = 72;
+            const maxFreq = 490;
+            const minLag = Math.max(2, Math.floor(sampleRate / maxFreq));
+            const maxLag = Math.min(Math.floor(SIZE * 0.52), Math.ceil(sampleRate / minFreq));
+            const windowSize = Math.min(2048, SIZE - maxLag - 1);
+            if (windowSize < 256 || maxLag <= minLag) {
+                return { freq: -1, rms, confidence: 0 };
+            }
 
-            const cmndf = new Float32Array(maxTau + 1);
-            cmndf[0] = 1;
-
-            // Sempre correlaciona el tram més recent de l'àudio
-            const refStart = decimatedLen - halfLen;
-            let runningSum = 0;
-            for (let tau = 1; tau <= maxTau; tau++) {
+            const diff = new Float32Array(maxLag + 1);
+            for (let tau = 1; tau <= maxLag; tau++) {
                 let sum = 0;
-                for (let j = refStart; j < decimatedLen; j++) {
-                    const delta = work[j] - work[j - tau];
+                for (let j = 0; j < windowSize; j++) {
+                    const delta = buffer[j] - buffer[j + tau];
                     sum += delta * delta;
                 }
-                runningSum += sum;
-                cmndf[tau] = runningSum > 0 ? (sum * tau) / runningSum : 1;
+                diff[tau] = sum;
             }
 
-            const threshold = 0.13;
+            const cmndf = new Float32Array(maxLag + 1);
+            cmndf[0] = 1;
+            let runningSum = 0;
+            for (let tau = 1; tau <= maxLag; tau++) {
+                runningSum += diff[tau];
+                cmndf[tau] = runningSum > 0 ? (diff[tau] * tau) / runningSum : 1;
+            }
+
+            // Troba el primer mínim local per sota del llindar (selecciona la fonamental real)
+            const threshold = 0.16;
             let bestTau = -1;
-            for (let tau = minTau; tau <= maxTau; tau++) {
+            for (let tau = minLag; tau < maxLag; tau++) {
                 if (cmndf[tau] < threshold) {
-                    while (tau + 1 <= maxTau && cmndf[tau + 1] < cmndf[tau]) {
+                    while (tau + 1 < maxLag && cmndf[tau + 1] < cmndf[tau]) {
                         tau++;
                     }
                     bestTau = tau;
@@ -3899,353 +3649,151 @@
 
             if (bestTau === -1) {
                 let minVal = 1;
-                for (let tau = minTau; tau <= maxTau; tau++) {
+                let minIdx = -1;
+                for (let tau = minLag; tau < maxLag; tau++) {
                     if (cmndf[tau] < minVal) {
                         minVal = cmndf[tau];
-                        bestTau = tau;
+                        minIdx = tau;
                     }
                 }
-                if (bestTau === -1 || minVal > 0.28) return null;
-            }
-
-            // Rescat de subharmònics reals dins CMNDF
-            const firstDipVal = cmndf[bestTau];
-            for (const mult of [2, 3]) {
-                const approxSub = bestTau * mult;
-                if (approxSub + 2 > maxTau) break;
-                const lo = Math.max(minTau, Math.floor(approxSub * 0.93));
-                const hi = Math.min(maxTau - 1, Math.ceil(approxSub * 1.07));
-                let subTau = -1;
-                let subVal = firstDipVal;
-                for (let t = lo; t <= hi; t++) {
-                    if (cmndf[t] < subVal && cmndf[t] <= cmndf[t - 1] && cmndf[t] <= cmndf[t + 1]) {
-                        subVal = cmndf[t];
-                        subTau = t;
-                    }
-                }
-                if (subTau !== -1 && subVal < firstDipVal * 0.90 && subVal < 0.18) {
-                    bestTau = subTau;
-                    break;
+                if (minIdx !== -1 && minVal < 0.24) {
+                    bestTau = minIdx;
+                } else {
+                    return { freq: -1, rms, confidence: 0 };
                 }
             }
 
-            // Interpolació parabòlica per afinar la freqüència amb resolució sub-mostra
+            // Interpolació parabòlica sobre CMNDF
             let betterTau = bestTau;
-            if (bestTau > minTau && bestTau < maxTau) {
+            if (bestTau > minLag && bestTau < maxLag) {
                 const s0 = cmndf[bestTau - 1];
                 const s1 = cmndf[bestTau];
                 const s2 = cmndf[bestTau + 1];
                 const denom = 2 * (2 * s1 - s2 - s0);
-                if (Math.abs(denom) > 1e-8) {
-                    betterTau = bestTau + (s2 - s0) / denom;
+                if (Math.abs(denom) > 1e-9) {
+                    const shift = (s2 - s0) / denom;
+                    if (Math.abs(shift) < 1) {
+                        betterTau = bestTau + shift;
+                    }
                 }
             }
 
-            let freq = effSr / betterTau;
-            if (!Number.isFinite(freq) || freq < minFreq || freq > maxFreq) return null;
-
-            let confidence = Math.max(0, Math.min(1, 1 - cmndf[bestTau]));
-            if (cmndf[bestTau] <= 0.24) {
-                const resolvedFreq = resolveOctaveWithHarmonics(buffer, startIdx, desiredRawLen, sampleRate, freq);
-                if (resolvedFreq !== freq && resolvedFreq >= minFreq) {
-                    freq = resolvedFreq;
-                    confidence = Math.max(confidence, Math.min(0.84, confidence + 0.08));
-                }
+            const freq = betterTau > 0 ? sampleRate / betterTau : -1;
+            const confidence = Math.max(0, Math.min(1, 1 - cmndf[bestTau]));
+            if (!Number.isFinite(freq) || freq < minFreq || freq > maxFreq) {
+                return { freq: -1, rms, confidence: 0 };
             }
 
-            return { freq, confidence };
-        }
-
-        function markNoteHit(note, detectedFreq, rms, evalBeat, nowMs = performance.now()) {
-            if (!note || note.status !== "pending") return;
-            note.status = "hit";
-            note.fadedEffectSpawned = true;
-            score += 1;
-            streak += 1;
-            if (streak > bestStreak) bestStreak = streak;
-
-            const scoreEl = document.getElementById("scoreDisplay");
-            const streakEl = document.getElementById("streakDisplay");
-            if (scoreEl) scoreEl.textContent = String(score);
-            if (streakEl) streakEl.textContent = String(streak);
-
-            hitPitchStreak = { uid: null, freq: 0, count: 0 };
-            wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-            lastEvaluatedNote = {
-                freq: detectedFreq || note.freq,
-                noteBeat: note.beat,
-                evalTimeMs: nowMs,
-                minRmsSince: rms || 0,
-                peakRms: rms || 0
-            };
-
-            const currentBeat = isPlaying ? getCurrentPlayheadBeat() : elapsedBeats;
-            const nx = hitZoneX + (note.beat - currentBeat) * noteSpacingPx;
-            spawnHitEffect(
-                Math.max(hitZoneX - hitZoneLeftPx, Math.min(hitZoneX + hitZoneRightPx, nx)),
-                stepToY(note.step),
-                "#16a34a",
-                true,
-                false
-            );
-            triggerHitZoneFlash("#16a34a");
-        }
-
-        function markNoteError(note, detectedNote = null, detectedFreq = null, isMissedTimeout = false) {
-            if (!note || note.status !== "pending") return;
-            note.status = "missed";
-            note.fadedEffectSpawned = true;
-            errors += 1;
-            streak = 0;
-
-            const errorEl = document.getElementById("errorDisplay");
-            const streakEl = document.getElementById("streakDisplay");
-            if (errorEl) errorEl.textContent = String(errors);
-            if (streakEl) streakEl.textContent = "0";
-
-            hitPitchStreak = { uid: null, freq: 0, count: 0 };
-            wrongNoteTracker = { uid: null, freq: 0, count: 0, startTime: 0 };
-            if (detectedFreq) {
-                lastEvaluatedNote = {
-                    freq: detectedFreq,
-                    noteBeat: note.beat,
-                    evalTimeMs: performance.now(),
-                    minRmsSince: prevMicRms || 0,
-                    peakRms: prevMicRms || 0
-                };
-            }
-
-            const errLabel = (!isMissedTimeout && detectedNote) ? detectedNote.shortName : "";
-            spawnHitEffect(hitZoneX, stepToY(note.step), "#ef4444", false, true, errLabel);
-            triggerHitZoneFlash("#ef4444");
-        }
-
-        function analyzeMicrophone() {
-            if (!micActive || !micAnalyser || !micBuffer || !audioCtx) return;
-
-            micAnalyser.getFloatTimeDomainData(micBuffer);
-            const sr = audioCtx.sampleRate || 44100;
-            const totalLen = micBuffer.length;
-
-            // Doble finestra RMS: resposta ràpida (16 ms) comparada amb la finestra anterior (24 ms)
-            const shortLen = Math.min(totalLen, Math.max(256, Math.round(sr * 0.016)));
-            const prevLen = Math.min(totalLen - shortLen, Math.max(384, Math.round(sr * 0.024)));
-            const shortStart = totalLen - shortLen;
-            const prevStart = shortStart - prevLen;
-
-            let shortSq = 0;
-            for (let i = shortStart; i < totalLen; i++) {
-                const v = micBuffer[i];
-                shortSq += v * v;
-            }
-            const shortRms = Math.sqrt(shortSq / shortLen);
-
-            let prevSq = 0;
-            for (let i = prevStart; i < shortStart; i++) {
-                const v = micBuffer[i];
-                prevSq += v * v;
-            }
-            const prevWinRms = Math.sqrt(prevSq / Math.max(1, prevLen));
-            const rms = Math.max(shortRms, (shortRms + prevWinRms) * 0.5);
-
-            // Porta de soroll adaptativa sensible per a guitarra clàssica en mòbil i portàtil
-            const gateThreshold = Math.max(0.0035, micNoiseFloor * 2.4);
-
-            // Indicador lluminós subtil al botó del micròfon segons el volum real rebut
-            const micBtn = document.getElementById("micBtn");
-            if (micBtn) {
-                const level = Math.min(1, Math.max(0, (rms - gateThreshold * 0.6) / 0.06));
-                if (level > 0.08) {
-                    const px = Math.round(4 + level * 12);
-                    const alpha = (0.28 + level * 0.45).toFixed(2);
-                    micBtn.style.boxShadow = `0 0 ${px}px ${Math.round(level * 4)}px rgba(16, 185, 129, ${alpha})`;
-                } else {
-                    micBtn.style.boxShadow = "";
-                }
-            }
-
-            const nowMs = performance.now();
-            if (rms < gateThreshold) {
-                micNoiseFloor = micNoiseFloor * 0.94 + rms * 0.06;
-                micNoiseFloor = Math.max(0.0012, Math.min(0.025, micNoiseFloor));
-                prevMicRms = shortRms;
-                if (lastEvaluatedNote.freq > 0 && shortRms < lastEvaluatedNote.minRmsSince) {
-                    lastEvaluatedNote.minRmsSince = shortRms;
-                }
-                return;
-            }
-
-            // Segueix el mínim d'energia des de l'última nota avaluada (clau per a notes repetides)
-            if (lastEvaluatedNote.freq > 0 && nowMs > lastEvaluatedNote.evalTimeMs + 35 && shortRms < lastEvaluatedNote.minRmsSince) {
-                lastEvaluatedNote.minRmsSince = shortRms;
-            }
-
-            const intraJump = prevWinRms > 0.0005 ? (shortRms / prevWinRms) : (shortRms > gateThreshold * 1.6 ? 2.5 : 1);
-            const frameDelta = shortRms - prevMicRms;
-            const isFreshOnset = (
-                shortRms > gateThreshold * 1.05 &&
-                (nowMs - lastMicOnsetMs) >= 65 &&
-                (
-                    (intraJump >= 1.42 && (shortRms - prevWinRms) > Math.max(0.0022, micNoiseFloor * 0.75)) ||
-                    (frameDelta > Math.max(0.0028, micNoiseFloor * 0.85))
-                )
-            );
-            if (isFreshOnset) {
-                lastMicOnsetMs = nowMs;
-                micPitchHistory = [];
-                hitPitchStreak = { uid: null, freq: 0, count: 0 };
-            }
-            prevMicRms = shortRms;
-
-            const result = detectPitchYIN(micBuffer, sr, 72, 500);
-            if (!result || result.confidence < 0.66) {
-                if (rms < gateThreshold * 2.1 && !isFreshOnset) {
-                    micNoiseFloor = micNoiseFloor * 0.992 + Math.min(rms, 0.022) * 0.008;
-                    micNoiseFloor = Math.max(0.0012, Math.min(0.025, micNoiseFloor));
-                }
-                return;
-            }
-
-            // Filtre de mediana curt (3 mostres) per evitar pics aïllats d'atac
-            micPitchHistory.push(result.freq);
-            if (micPitchHistory.length > 3) micPitchHistory.shift();
-            const sortedFreqs = [...micPitchHistory].sort((a, b) => a - b);
-            const pitchHz = sortedFreqs[Math.floor(sortedFreqs.length / 2)];
-            const closest = findClosestNoteByFreq(pitchHz);
-
-            if (!isPlaying || isCountingIn) return;
-
-            // Llegeix el rellotge d'àudio real en directe (evita el retard del frame visual)
-            const liveBeat = getCurrentPlayheadBeat();
-            if (liveBeat < 0) return;
-
-            const evalBeat = liveBeat - (getMicLatencyCompSec() * (bpm / 60));
-
-            // Busca la primera nota pendent dins de la seva finestra temporal
-            let targetNote = null;
-            for (let i = 0; i < activeNotes.length; i++) {
-                const n = activeNotes[i];
-                if (n.status !== "pending") continue;
-                const { early, late } = getNoteMicWindow(n);
-                if (evalBeat >= n.beat - early && evalBeat <= n.beat + late) {
-                    targetNote = n;
-                    break;
-                }
-            }
-            if (!targetNote) return;
-
-            const centsFromTarget = 1200 * Math.log2(pitchHz / targetNote.freq);
-
-            // Detecta correctament un nou atac versus la cua ressonant de la nota anterior
-            const newAttackAfterLastHit = (
-                lastMicOnsetMs > lastEvaluatedNote.evalTimeMs + 65 ||
-                (
-                    nowMs > lastEvaluatedNote.evalTimeMs + 85 &&
-                    lastEvaluatedNote.minRmsSince > 0 &&
-                    shortRms > lastEvaluatedNote.minRmsSince * 1.45 &&
-                    shortRms > gateThreshold * 1.15
-                )
-            );
-            const isSameAsLastRinging = (
-                lastEvaluatedNote.freq > 0 &&
-                targetNote.beat > lastEvaluatedNote.noteBeat &&
-                Math.abs(1200 * Math.log2(pitchHz / lastEvaluatedNote.freq)) < 50 &&
-                !newAttackAfterLastHit
-            );
-
-            if (isSameAsLastRinging) return;
-
-            // Encert ràpid en 1 lectura molt clara o confirmat en 2 lectures seguides
-            if (Math.abs(centsFromTarget) <= 52) {
-                if (result.confidence >= 0.80 && Math.abs(centsFromTarget) <= 45) {
-                    markNoteHit(targetNote, pitchHz, shortRms, evalBeat, nowMs);
-                    return;
-                }
-                if (hitPitchStreak.uid === targetNote.uid) {
-                    hitPitchStreak.count += 1;
-                } else {
-                    hitPitchStreak = { uid: targetNote.uid, freq: pitchHz, count: 1 };
-                }
-                if (hitPitchStreak.count >= 2 && result.confidence >= 0.68) {
-                    markNoteHit(targetNote, pitchHz, shortRms, evalBeat, nowMs);
-                }
-                return;
-            }
-
-            hitPitchStreak = { uid: null, freq: 0, count: 0 };
-
-            // Validació estricta d'error: evita falsos positius en atacs de pua/ungla o transitoris
-            if (result.confidence >= 0.82 && Math.abs(centsFromTarget) > 65) {
-                const sameWrongPitch = (
-                    wrongNoteTracker.uid === targetNote.uid &&
-                    wrongNoteTracker.freq > 0 &&
-                    Math.abs(1200 * Math.log2(pitchHz / wrongNoteTracker.freq)) < 48
-                );
-                if (sameWrongPitch) {
-                    wrongNoteTracker.count += 1;
-                    wrongNoteTracker.freq = wrongNoteTracker.freq * 0.6 + pitchHz * 0.4;
-                } else {
-                    wrongNoteTracker = {
-                        uid: targetNote.uid,
-                        freq: pitchHz,
-                        count: 1,
-                        startTime: nowMs
-                    };
-                }
-
-                if ((nowMs - wrongNoteTracker.startTime) >= 85 && wrongNoteTracker.count >= 3) {
-                    markNoteError(targetNote, closest, pitchHz, false);
-                }
-            }
+            return { freq, rms, confidence };
         }
 
         // =========================================================================
-        // 10. MOTOR D'ÀUDIO ACÚSTIC (GUITARRA CLÀSSICA KARPLUS-STRONG + METRÒNOM)
+        // 10. MOTOR D'ÀUDIO ACÚSTIC (GUITARRA CLÀSSICA HÍBRIDA + CAIXA + METRÒNOM)
         // =========================================================================
+        // Perfil físic realista per a cada corda de guitarra clàssica:
+        // - 6a, 5a i 4a (entortxades): més sustain, cos càlid i atac definit
+        // - 3a (niló gruixuda): timbre arrodonit i dolç
+        // - 2a i 1a (niló agut): atac brillant que madura cap a un cant càlid
+        const GUITAR_STRING_PROFILES = {
+            6: { t60: 5.9, dampS: 0.44, pluckPos: 0.21, bright: 0.34, harmonicMix: 0.66, rollExp: 1.85, detuneRatio: 0.00055, attackBrightMult: 28, sustainBrightMult: 11.5, gain: 1.18, nailGain: 0.044 },
+            5: { t60: 5.4, dampS: 0.41, pluckPos: 0.20, bright: 0.38, harmonicMix: 0.68, rollExp: 1.88, detuneRatio: 0.00060, attackBrightMult: 24, sustainBrightMult: 10.2, gain: 1.12, nailGain: 0.040 },
+            4: { t60: 4.8, dampS: 0.38, pluckPos: 0.19, bright: 0.42, harmonicMix: 0.70, rollExp: 1.92, detuneRatio: 0.00065, attackBrightMult: 20, sustainBrightMult: 9.0,  gain: 1.06, nailGain: 0.037 },
+            3: { t60: 4.2, dampS: 0.39, pluckPos: 0.18, bright: 0.39, harmonicMix: 0.74, rollExp: 2.02, detuneRatio: 0.00070, attackBrightMult: 16, sustainBrightMult: 7.4,  gain: 1.02, nailGain: 0.032 },
+            2: { t60: 3.9, dampS: 0.33, pluckPos: 0.17, bright: 0.46, harmonicMix: 0.72, rollExp: 1.96, detuneRatio: 0.00075, attackBrightMult: 14, sustainBrightMult: 6.8,  gain: 0.99, nailGain: 0.030 },
+            1: { t60: 3.6, dampS: 0.28, pluckPos: 0.16, bright: 0.52, harmonicMix: 0.70, rollExp: 1.90, detuneRatio: 0.00080, attackBrightMult: 13, sustainBrightMult: 6.2,  gain: 0.96, nailGain: 0.028 }
+        };
+
         function ensureAudioContext() {
-            if (!audioCtx) {
-                const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
-                if (!AudioCtxClass) return null;
-                try {
-                    audioCtx = new AudioCtxClass({ latencyHint: "interactive" });
-                } catch (_) {
-                    audioCtx = new AudioCtxClass();
-                }
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return null;
 
-                // Compressor mestre suau per evitar saturació en passatges ràpids
+            if (!audioCtx) {
+                audioCtx = new AudioCtx();
+
+                // Compressor mestre suau per evitar saturació quan se solapen notes o metrònom
                 masterCompressor = audioCtx.createDynamicsCompressor();
-                masterCompressor.threshold.value = -14;
-                masterCompressor.knee.value = 18;
-                masterCompressor.ratio.value = 3.2;
-                masterCompressor.attack.value = 0.004;
-                masterCompressor.release.value = 0.16;
+                masterCompressor.threshold.setValueAtTime(-16, audioCtx.currentTime);
+                masterCompressor.knee.setValueAtTime(18, audioCtx.currentTime);
+                masterCompressor.ratio.setValueAtTime(3.2, audioCtx.currentTime);
+                masterCompressor.attack.setValueAtTime(0.006, audioCtx.currentTime);
+                masterCompressor.release.setValueAtTime(0.18, audioCtx.currentTime);
                 masterCompressor.connect(audioCtx.destination);
 
-                // Bus de ressonància càlida del cos de guitarra clàssica
-                guitarBodyBus = audioCtx.createBiquadFilter();
-                guitarBodyBus.type = "peaking";
-                guitarBodyBus.frequency.value = 195;
-                guitarBodyBus.Q.value = 1.6;
-                guitarBodyBus.gain.value = 3.2;
+                // Bus acústic que simula les ressonàncies d'una caixa de guitarra clàssica de fusta
+                guitarBodyBus = audioCtx.createGain();
+                guitarBodyBus.gain.value = 0.88;
 
-                const bodyWarmth = audioCtx.createBiquadFilter();
-                bodyWarmth.type = "highshelf";
-                bodyWarmth.frequency.value = 3600;
-                bodyWarmth.gain.value = -2.2;
+                // Cavitat principal (Helmholtz ~98 Hz) + cos de la tapa harmònica (~198 Hz)
+                const bodyAir = audioCtx.createBiquadFilter();
+                bodyAir.type = "peaking";
+                bodyAir.frequency.value = 98;
+                bodyAir.Q.value = 3.0;
+                bodyAir.gain.value = 4.2;
 
-                guitarBodyBus.connect(bodyWarmth);
-                bodyWarmth.connect(masterCompressor);
+                const bodyTop = audioCtx.createBiquadFilter();
+                bodyTop.type = "peaking";
+                bodyTop.frequency.value = 198;
+                bodyTop.Q.value = 2.4;
+                bodyTop.gain.value = 3.6;
 
-                // Reverberació d'aula molt subtil per a naturalitat
-                reverbSend = audioCtx.createGain();
-                reverbSend.gain.value = 0.14;
-                reverbNode = audioCtx.createConvolver();
-                reverbNode.buffer = createImpulseResponse(audioCtx, 0.95, 2.8);
-                guitarBodyBus.connect(reverbSend);
-                reverbSend.connect(reverbNode);
-                reverbNode.connect(masterCompressor);
+                // Petita cavitat de calidesa mitjana (~410 Hz) per donar cos de fusta
+                const bodyWood = audioCtx.createBiquadFilter();
+                bodyWood.type = "peaking";
+                bodyWood.frequency.value = 410;
+                bodyWood.Q.value = 1.8;
+                bodyWood.gain.value = 2.0;
 
-                guitarPluckNoiseBuffer = createPluckNoiseBuffer(audioCtx);
+                // Retall lleuger a la banda nasal (~1,35 kHz) i suavitzat sedós d'aguts
+                const bodyDip = audioCtx.createBiquadFilter();
+                bodyDip.type = "peaking";
+                bodyDip.frequency.value = 1350;
+                bodyDip.Q.value = 1.7;
+                bodyDip.gain.value = -2.4;
+
+                const bodyPresence = audioCtx.createBiquadFilter();
+                bodyPresence.type = "highshelf";
+                bodyPresence.frequency.value = 3600;
+                bodyPresence.gain.value = -2.2;
+
+                const bodyHP = audioCtx.createBiquadFilter();
+                bodyHP.type = "highpass";
+                bodyHP.frequency.value = 62;
+                bodyHP.Q.value = 0.7;
+
+                guitarBodyBus.connect(bodyHP);
+                bodyHP.connect(bodyAir);
+                bodyAir.connect(bodyTop);
+                bodyTop.connect(bodyWood);
+                bodyWood.connect(bodyDip);
+                bodyDip.connect(bodyPresence);
+                bodyPresence.connect(masterCompressor);
+
+                // Reverberació íntima d'estudi acústic càlid (resposta d'impuls curta)
+                try {
+                    reverbNode = audioCtx.createConvolver();
+                    reverbNode.buffer = createAcousticReverbIR(audioCtx.sampleRate, 0.78);
+                    reverbSend = audioCtx.createGain();
+                    reverbSend.gain.value = 0.14;
+                    bodyPresence.connect(reverbSend);
+                    reverbSend.connect(reverbNode);
+                    reverbNode.connect(masterCompressor);
+                } catch (_) {
+                    reverbNode = null;
+                    reverbSend = null;
+                }
+
+                // Buffer curt de fricció/ungla filtrada per al transitori inicial
+                const nailLen = Math.floor(audioCtx.sampleRate * 0.032);
+                guitarPluckNoiseBuffer = audioCtx.createBuffer(1, nailLen, audioCtx.sampleRate);
+                const nailData = guitarPluckNoiseBuffer.getChannelData(0);
+                let prevRand = 0;
+                for (let i = 0; i < nailLen; i++) {
+                    const env = Math.pow(1 - i / nailLen, 2.2);
+                    const raw = Math.random() * 2 - 1;
+                    // Filtrat passa-baix suau perquè soni a ungla/gemec de dit i no a soroll blanc aspre
+                    prevRand = 0.55 * prevRand + 0.45 * raw;
+                    nailData[i] = prevRand * env;
+                }
             }
 
             if (audioCtx.state === "suspended") {
@@ -4254,505 +3802,408 @@
             return audioCtx;
         }
 
-        function createPluckNoiseBuffer(context) {
-            const len = Math.floor(context.sampleRate * 0.05);
-            const buf = context.createBuffer(1, len, context.sampleRate);
-            const data = buf.getChannelData(0);
-            for (let i = 0; i < len; i++) {
-                const env = Math.exp(-i / (len * 0.25));
-                data[i] = (Math.random() * 2 - 1) * env;
-            }
-            return buf;
-        }
-
-        function createImpulseResponse(context, durationSec, decay) {
-            const rate = context.sampleRate;
-            const length = Math.max(1, Math.floor(rate * durationSec));
-            const impulse = context.createBuffer(2, length, rate);
+        function createAcousticReverbIR(sampleRate, durationSec) {
+            const length = Math.floor(sampleRate * durationSec);
+            const ir = audioCtx.createBuffer(2, length, sampleRate);
             for (let ch = 0; ch < 2; ch++) {
-                const channel = impulse.getChannelData(ch);
+                const data = ir.getChannelData(ch);
+                let lp = 0;
                 for (let i = 0; i < length; i++) {
-                    const env = Math.pow(1 - i / length, decay);
-                    channel[i] = (Math.random() * 2 - 1) * env;
+                    const t = i / length;
+                    const fadeIn = Math.min(1, i / (sampleRate * 0.012));
+                    const decay = Math.pow(1 - t, 3.6);
+                    // Reflexions primerenques discretes d'una sala petita de fusta
+                    const early = (i === Math.floor(sampleRate * 0.017) ? 0.28 : 0) +
+                                  (i === Math.floor(sampleRate * 0.031) ? 0.19 : 0) +
+                                  (i === Math.floor(sampleRate * 0.047) ? 0.12 : 0);
+                    const white = Math.random() * 2 - 1;
+                    lp = lp * 0.70 + white * 0.30;
+                    data[i] = (lp * fadeIn * decay * 0.40) + early * (ch === 0 ? 1 : -0.82);
                 }
             }
-            return impulse;
+            return ir;
+        }
+
+        function inferStringFromFreq(freq) {
+            if (freq < 105) return 6;
+            if (freq < 140) return 5;
+            if (freq < 185) return 4;
+            if (freq < 235) return 3;
+            if (freq < 310) return 2;
+            return 1;
         }
 
         /**
-         * Sintetitza una nota realista de guitarra clàssica amb Karplus-Strong
-         * i retard fraccionari all-pass (afinació exacta < 0,2 cents).
+         * Construeix una excitació híbrida per a Karplus-Strong combinant:
+         * 1) Forma d'ona harmònica triangular realista filtrada segons la posició de polsació (pluckPos)
+         * 2) Una dosi subtil i determinista de soroll filtrat per donar l'atac natural del dit/ungla
          */
-        function synthesizeGuitarBuffer(context, freq, stringNum = 3, fretNum = 0) {
-            const sr = context.sampleRate;
-            const durationSec = Math.max(1.5, Math.min(2.6, 2.8 - (freq - 80) * 0.0032));
+        function buildHybridPluckExcitation(length, sr, freq, profile, seedOffset) {
+            const exc = new Float32Array(length);
+            const maxHarm = Math.min(22, Math.floor((sr * 0.42) / Math.max(60, freq)));
+            const pluckPos = Math.max(0.08, Math.min(0.45, profile.pluckPos + seedOffset * 0.014));
+            let s = ((Math.round(freq * 100) + Math.round((seedOffset + 2) * 199)) >>> 0) || 1337;
+            const nextRand = () => {
+                s = (s * 1664525 + 1013904223) >>> 0;
+                return (s / 4294967296) * 2 - 1;
+            };
+
+            let mean = 0;
+            for (let n = 0; n < length; n++) {
+                let harmSum = 0;
+                for (let k = 1; k <= maxHarm; k++) {
+                    // Coeficients de corda polsada (sin(k·pi·beta) / k^rollExp)
+                    const w = Math.sin(Math.PI * k * pluckPos) / Math.pow(k, profile.rollExp);
+                    harmSum += w * Math.sin((2 * Math.PI * k * n) / length + 0.06 * k);
+                }
+
+                const noise = nextRand();
+                const bellEnv = Math.sin((Math.PI * (n + 0.5)) / length);
+                const val = (profile.harmonicMix * harmSum * 1.48 + (1 - profile.harmonicMix) * noise * 0.50) * (0.45 + 0.55 * bellEnv);
+                exc[n] = val;
+                mean += val;
+            }
+            mean /= Math.max(1, length);
+
+            let maxAbs = 0.0001;
+            for (let n = 0; n < length; n++) {
+                exc[n] -= mean;
+                const a = Math.abs(exc[n]);
+                if (a > maxAbs) maxAbs = a;
+            }
+            for (let n = 0; n < length; n++) {
+                exc[n] /= maxAbs;
+            }
+            return exc;
+        }
+
+        /**
+         * Síntesi de doble polarització de corda de guitarra (Karplus-Strong estès amb
+         * filtre passa-tot d'afinació fraccional exacte i pèrdua dependent de freqüència).
+         */
+        function renderSingleStringPass(freq, totalSamples, sr, profile, seedOffset) {
+            const out = new Float32Array(totalSamples);
+            const period = Math.max(12, sr / freq);
+            const dampS = profile.dampS;
+            const lossAlpha = Math.pow(0.001, 1 / (profile.t60 * freq));
+
+            // Compensació exacta del retard de fase del filtre de pèrdua (1 - S + S·z^-1)
+            const w0 = (2 * Math.PI * freq) / sr;
+            const num = dampS * Math.sin(w0);
+            const den = (1 - dampS) + dampS * Math.cos(w0);
+            const filterPhaseDelay = Math.max(0, Math.atan2(num, den) / w0);
+
+            const idealDelay = period - filterPhaseDelay;
+            let N = Math.max(8, Math.floor(idealDelay - 0.1));
+            let frac = idealDelay - N;
+            if (frac < 0.08) {
+                N = Math.max(8, N - 1);
+                frac += 1;
+            }
+
+            // Coeficient del filtre all-pass de 1r ordre: H(z) = (ap + z^-1) / (1 + ap·z^-1)
+            const ap = (1 - frac) / (1 + frac);
+
+            const initNoise = buildHybridPluckExcitation(N, sr, freq, profile, seedOffset);
+            const buf = new Float32Array(N);
+
+            // Suavitzat inicial d'excitació segons la brillantor de la corda
+            let lpInit = 0;
+            const initMix = 0.25 + profile.bright * 0.50;
+            for (let i = 0; i < N; i++) {
+                lpInit = (1 - initMix) * lpInit + initMix * initNoise[i];
+                buf[i] = lpInit;
+            }
+
+            // Elimina qualsevol component de corrent continu (DC offset)
+            let mean = 0;
+            for (let i = 0; i < N; i++) mean += buf[i];
+            mean /= N;
+            let peakInit = 0.0001;
+            for (let i = 0; i < N; i++) {
+                buf[i] -= mean;
+                const a = Math.abs(buf[i]);
+                if (a > peakInit) peakInit = a;
+            }
+            for (let i = 0; i < N; i++) buf[i] /= peakInit;
+
+            let idx = 0;
+            let prev = buf[N - 1];
+            let apState = 0;
+            let dcX = 0;
+            let dcY = 0;
+
+            for (let n = 0; n < totalSamples; n++) {
+                const curr = buf[idx];
+                // Petit filtre bloquejador de DC a la sortida per mantenir l'ona centrada
+                dcY = curr - dcX + 0.996 * dcY;
+                dcX = curr;
+                out[n] = dcY;
+
+                // Filtre passa-baix de pèrdua d'alta freqüència
+                const lpOut = lossAlpha * ((1 - dampS) * curr + dampS * prev);
+                prev = curr;
+
+                // Filtre all-pass per a afinació exacta sense desafinacions en aguts
+                const apOut = ap * lpOut + apState;
+                apState = lpOut - ap * apOut;
+                buf[idx] = apOut;
+
+                idx++;
+                if (idx >= N) idx = 0;
+            }
+
+            return out;
+        }
+
+        /**
+         * Genera i guarda en memòria cau un buffer de guitarra amb dues polaritzacions
+         * (vertical + horitzontal) lleugerament desafinades per donar la calidesa real
+         * d'una corda de niló vibrada a l'aire o premuda sobre el diapasó.
+         */
+        function getGuitarPluckBuffer(freq, sNum = 1, fret = 0) {
+            if (!audioCtx || !freq || freq <= 0) return null;
+            const cacheKey = `${Math.round(freq * 100)}_${sNum}_${fret}_${audioCtx.sampleRate}`;
+            if (guitarBufferCache.has(cacheKey)) {
+                return guitarBufferCache.get(cacheKey);
+            }
+
+            const sr = audioCtx.sampleRate;
+            const baseProfile = GUITAR_STRING_PROFILES[sNum] || GUITAR_STRING_PROFILES[1];
+            // Les notes premudes a trasts més alts sonen una mica més curtes i definides
+            const fretScale = Math.pow(0.955, Math.max(0, fret));
+            const profile = {
+                ...baseProfile,
+                t60: baseProfile.t60 * fretScale,
+                bright: Math.max(0.26, Math.min(0.62, baseProfile.bright - fret * 0.01))
+            };
+
+            const durationSec = Math.min(4.2, Math.max(2.3, profile.t60 * 0.72));
             const totalSamples = Math.floor(sr * durationSec);
-            const buffer = context.createBuffer(1, totalSamples, sr);
-            const out = buffer.getChannelData(0);
 
-            // Retard exacte compensant el mig sample del filtre de mitjana (1+z^-1)/2
-            const exactDelay = Math.max(8, (sr / freq) - 0.5);
-            let N = Math.floor(exactDelay);
-            let d = exactDelay - N;
-            if (d < 0.1) {
-                N -= 1;
-                d += 1;
-            }
-            const apCoeff = (1 - d) / (1 + d);
+            const passA = renderSingleStringPass(freq, totalSamples, sr, profile, 0);
+            const passB = renderSingleStringPass(
+                freq * (1 + profile.detuneRatio),
+                totalSamples,
+                sr,
+                { ...profile, t60: profile.t60 * 0.88, pluckPos: Math.min(0.45, profile.pluckPos + 0.04) },
+                1
+            );
 
-            const ring = new Float32Array(N + 2);
-            const isBass = stringNum >= 4;
-            const pluckPos = Math.max(1, Math.min(N - 1, Math.round(N * (isBass ? 0.19 : 0.16))));
+            const audioBuffer = audioCtx.createBuffer(1, totalSamples, sr);
+            const out = audioBuffer.getChannelData(0);
 
-            // Excitació filtrada imitant el dit sobre corda de niló/entorchada
-            const noise = new Float32Array(N);
-            let lpState = 0;
-            const lpAlpha = isBass ? 0.34 : 0.48;
-            let seed = Math.round(freq * 137 + stringNum * 53 + fretNum * 19);
-            const rand = () => {
-                seed = (seed * 1664525 + 1013904223) >>> 0;
-                return (seed / 4294967296) * 2 - 1;
-            };
-            for (let i = 0; i < N; i++) {
-                const raw = rand();
-                lpState = lpState + lpAlpha * (raw - lpState);
-                noise[i] = lpState;
-            }
-            // Filtre pinta segons la posició de pulsació
-            for (let i = 0; i < N; i++) {
-                ring[i] = noise[i] - 0.65 * noise[(i - pluckPos + N) % N];
-            }
-
-            // Atenuació calibrada per freqüència perquè greus i aguts sostinguin naturalment
-            const damping = Math.min(0.9965, Math.max(0.9885, 0.9962 - (freq - 82) * 0.000011));
-            let idx = 0;
-            let prevAvg = 0;
-            let apInPrev = 0;
-            let apOutPrev = 0;
-            let peak = 0;
-
+            let maxAbs = 0.0001;
+            const attackSamples = Math.max(24, Math.floor(sr * 0.0022));
             for (let n = 0; n < totalSamples; n++) {
-                let nextIdx = idx + 1;
-                if (nextIdx === N) nextIdx = 0;
-                const cur = ring[idx];
-                const next = ring[nextIdx];
-                const avg = 0.5 * (cur + next) * damping;
-
-                // Filtre all-pass de 1r ordre per a afinació fraccionària exacta
-                const apOut = apCoeff * (avg - apOutPrev) + apInPrev;
-                apInPrev = avg;
-                apOutPrev = apOut;
-
-                ring[idx] = apOut;
-                idx = nextIdx;
-
-                const sample = cur * 0.72 + prevAvg * 0.28;
-                prevAvg = cur;
-                out[n] = sample;
-                const absS = sample < 0 ? -sample : sample;
-                if (absS > peak) peak = absS;
+                // Blend de les dues polaritzacions (evita so fred o robòtic)
+                let val = 0.74 * passA[n] + 0.26 * passB[n];
+                // Rampa inicial molt breu per evitar clics secs en començar
+                if (n < attackSamples) {
+                    val *= n / attackSamples;
+                }
+                out[n] = val;
+                const a = Math.abs(val);
+                if (a > maxAbs) maxAbs = a;
             }
 
-            // Normalització i suau fade-out final per evitar clics
-            const norm = peak > 1e-5 ? (0.85 / peak) : 1;
-            const fadeLen = Math.min(2048, Math.floor(totalSamples * 0.08));
-            const fadeStart = totalSamples - fadeLen;
+            // Normalització segura amb marge per al filtre de caixa i compressor
+            const norm = 0.86 / maxAbs;
             for (let n = 0; n < totalSamples; n++) {
-                let env = 1;
-                if (n >= fadeStart) {
-                    env = (totalSamples - n) / fadeLen;
-                }
-                out[n] *= norm * env;
+                out[n] *= norm;
             }
 
-            return buffer;
+            if (guitarBufferCache.size > 48) {
+                const firstKey = guitarBufferCache.keys().next().value;
+                guitarBufferCache.delete(firstKey);
+            }
+            guitarBufferCache.set(cacheKey, audioBuffer);
+            return audioBuffer;
         }
 
-        function getOrCreateGuitarBuffer(freq, stringNum = 3, fretNum = 0) {
-            const ctxAudio = ensureAudioContext();
-            if (!ctxAudio) return null;
+        function playGuitarNote(freq, duration = 0.85, opts = {}) {
+            const context = ensureAudioContext();
+            if (!context || !guitarBodyBus || !freq || freq <= 0) return;
 
-            const key = `${Math.round(freq * 100)}_${stringNum}_${fretNum}`;
-            if (guitarBufferCache.has(key)) {
-                return guitarBufferCache.get(key);
+            const sNum = opts.string && GUITAR_STRING_PROFILES[opts.string]
+                ? opts.string
+                : inferStringFromFreq(freq);
+            const fret = typeof opts.fret === "number" ? opts.fret : 0;
+            const velocity = Math.max(0.45, Math.min(1.08, typeof opts.velocity === "number" ? opts.velocity : 0.92));
+            const profile = GUITAR_STRING_PROFILES[sNum];
+
+            const buffer = getGuitarPluckBuffer(freq, sNum, fret);
+            if (!buffer) return;
+
+            const now = context.currentTime;
+
+            // Apagament realista si la mateixa corda torna a sonar abans que acabi la nota anterior
+            const prevVoice = activeVoicesByString.get(sNum);
+            if (prevVoice) {
+                try {
+                    prevVoice.env.gain.cancelScheduledValues(now);
+                    prevVoice.env.gain.setTargetAtTime(0.0001, now, 0.006);
+                    prevVoice.src.stop(now + 0.04);
+                } catch (_) {}
             }
 
-            const buf = synthesizeGuitarBuffer(ctxAudio, freq, stringNum, fretNum);
-            if (guitarBufferCache.size >= MAX_GUITAR_CACHE_SIZE) {
-                const oldestKey = guitarBufferCache.keys().next().value;
-                if (oldestKey !== undefined) guitarBufferCache.delete(oldestKey);
-            }
-            guitarBufferCache.set(key, buf);
-            return buf;
-        }
-
-        function prewarmUpcomingNotesSync(count = 2) {
-            if (!audioCtx) return;
-            const upcoming = activeNotes
-                .filter(n => n.beat >= elapsedBeats - 0.02 && !n.sounded)
-                .slice(0, count);
-            upcoming.forEach(n => getOrCreateGuitarBuffer(n.freq, n.string, n.fret));
-        }
-
-        function schedulePrewarmExerciseBuffers() {
-            if (prewarmTimerId !== null) {
-                clearTimeout(prewarmTimerId);
-                prewarmTimerId = null;
-            }
-            if (!audioCtx || activeNotes.length === 0) return;
-
-            const unique = [];
-            const seen = new Set();
-            for (let i = 0; i < activeNotes.length; i++) {
-                const n = activeNotes[i];
-                const key = `${Math.round(n.freq * 100)}_${n.string}_${n.fret}`;
-                if (!seen.has(key) && !guitarBufferCache.has(key)) {
-                    seen.add(key);
-                    unique.push(n);
-                }
-            }
-            if (unique.length === 0) return;
-
-            let idx = 0;
-            const step = () => {
-                prewarmTimerId = null;
-                if (!audioCtx || idx >= unique.length) return;
-                const n = unique[idx++];
-                getOrCreateGuitarBuffer(n.freq, n.string, n.fret);
-                if (idx < unique.length) {
-                    prewarmTimerId = setTimeout(step, isPlaying ? 45 : 18);
-                }
-            };
-            prewarmTimerId = setTimeout(step, 40);
-        }
-
-        function chokeStringVoices(stringNum, startTime) {
-            const list = activeVoicesByString.get(stringNum);
-            if (!list || list.length === 0) return;
-
-            const now = audioCtx ? audioCtx.currentTime : 0;
-            const kept = [];
-            for (let i = 0; i < list.length; i++) {
-                const v = list[i];
-                if (v.endTime <= now) continue;
-                if (v.startTime < startTime) {
-                    const fadeStart = Math.max(now, startTime - 0.009);
-                    const fadeEnd = fadeStart + 0.014;
-                    try {
-                        v.chokeGain.gain.setValueAtTime(1.0, fadeStart);
-                        v.chokeGain.gain.linearRampToValueAtTime(0.0001, fadeEnd);
-                        v.src.stop(fadeEnd + 0.012);
-                    } catch (_) {}
-                    v.endTime = Math.min(v.endTime, fadeEnd + 0.012);
-                }
-                kept.push(v);
-            }
-            activeVoicesByString.set(stringNum, kept);
-        }
-
-        function playGuitarNote(freq, durationSec = 0.85, options = {}) {
-            const ctxAudio = ensureAudioContext();
-            if (!ctxAudio || !guitarBodyBus) return null;
-
-            const stringNum = options.string || 3;
-            const fretNum = options.fret || 0;
-            const velocity = Math.max(0.2, Math.min(1.15, options.velocity ?? 0.9));
-
-            const buffer = getOrCreateGuitarBuffer(freq, stringNum, fretNum);
-            if (!buffer) return null;
-
-            const startTime = options.when !== undefined
-                ? Math.max(ctxAudio.currentTime, options.when)
-                : ctxAudio.currentTime;
-
-            chokeStringVoices(stringNum, startTime);
-
-            const src = ctxAudio.createBufferSource();
+            const src = context.createBufferSource();
             src.buffer = buffer;
 
-            const envGain = ctxAudio.createGain();
-            const chokeGain = ctxAudio.createGain();
-            chokeGain.gain.setValueAtTime(1.0, startTime);
+            // Filtre dinàmic de brillantor: comença més obert en l'atac i madura ràpidament cap a calidesa
+            const toneFilter = context.createBiquadFilter();
+            toneFilter.type = "lowpass";
+            const attackCutoff = Math.min(9200, freq * (profile.attackBrightMult || 18));
+            const sustainCutoff = Math.min(4800, Math.max(920, freq * (profile.sustainBrightMult || 8.5)));
+            toneFilter.frequency.setValueAtTime(attackCutoff, now);
+            toneFilter.frequency.exponentialRampToValueAtTime(sustainCutoff, now + 0.24);
+            toneFilter.Q.value = 0.55;
 
-            // Articulació neta per a corxeres, tresets i semicorxeres
-            const isShort = durationSec < 0.36;
-            const sustainTime = isShort ? Math.max(0.08, durationSec * 0.82) : Math.max(0.25, Math.min(buffer.duration - 0.15, durationSec * 1.15));
-            const releaseDur = isShort ? Math.max(0.06, Math.min(0.11, durationSec * 0.34)) : 0.32;
-            const stopAt = Math.min(startTime + buffer.duration, startTime + sustainTime + releaseDur + 0.02);
+            const env = context.createGain();
+            const peakGain = Math.min(0.95, 0.62 * profile.gain * velocity);
+            env.gain.setValueAtTime(0.0001, now);
+            env.gain.linearRampToValueAtTime(peakGain, now + 0.004);
 
-            const peakVol = 0.62 * velocity;
-            envGain.gain.setValueAtTime(0.0001, startTime);
-            envGain.gain.linearRampToValueAtTime(peakVol, startTime + 0.004);
-            envGain.gain.setValueAtTime(peakVol, startTime + sustainTime);
-            envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + sustainTime + releaseDur);
+            const playDuration = Math.max(0.50, Math.min(buffer.duration - 0.05, Math.max(duration * 1.45, 0.90)));
+            const releaseStart = Math.max(now + 0.08, now + playDuration - 0.30);
+            env.gain.setValueAtTime(peakGain * 0.92, now + 0.07);
+            env.gain.setTargetAtTime(0.0001, releaseStart, 0.13);
 
-            src.connect(envGain);
-            envGain.connect(chokeGain);
-            chokeGain.connect(guitarBodyBus);
+            src.connect(toneFilter);
+            toneFilter.connect(env);
+            env.connect(guitarBodyBus);
 
-            src.start(startTime);
-            src.stop(stopAt + 0.01);
-
-            const voiceEntry = { src, envGain, chokeGain, startTime, endTime: stopAt + 0.01 };
-            if (!activeVoicesByString.has(stringNum)) activeVoicesByString.set(stringNum, []);
-            activeVoicesByString.get(stringNum).push(voiceEntry);
-
-            return {
-                cancel: () => {
-                    const now = ctxAudio.currentTime;
-                    if (startTime > now + 0.004) {
-                        try {
-                            envGain.gain.cancelScheduledValues(now);
-                            envGain.gain.setValueAtTime(0.0001, now);
-                            src.stop(now + 0.005);
-                        } catch (_) {}
-                        voiceEntry.endTime = now + 0.005;
-                    }
+            activeVoicesByString.set(sNum, { src, env });
+            src.onended = () => {
+                if (activeVoicesByString.get(sNum)?.src === src) {
+                    activeVoicesByString.delete(sNum);
                 }
             };
+
+            src.start(now);
+            src.stop(now + playDuration + 0.18);
+
+            // Toc subtil de dit/ungla sobre la corda en l'instant inicial
+            if (guitarPluckNoiseBuffer) {
+                const nailSrc = context.createBufferSource();
+                nailSrc.buffer = guitarPluckNoiseBuffer;
+
+                const nailBp = context.createBiquadFilter();
+                nailBp.type = "bandpass";
+                nailBp.frequency.value = Math.min(4000, Math.max(1200, freq * 8.5));
+                nailBp.Q.value = 1.65;
+
+                const nailEnv = context.createGain();
+                const nailGain = profile.nailGain * velocity;
+                nailEnv.gain.setValueAtTime(0.0001, now);
+                nailEnv.gain.linearRampToValueAtTime(nailGain, now + 0.0018);
+                nailEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
+
+                nailSrc.connect(nailBp);
+                nailBp.connect(nailEnv);
+                nailEnv.connect(guitarBodyBus);
+                nailSrc.start(now);
+                nailSrc.stop(now + 0.03);
+            }
         }
 
-        function playMetronomeClick(isStrong = false, when = undefined) {
-            const ctxAudio = ensureAudioContext();
-            if (!ctxAudio || !masterCompressor) return null;
+        function playMetronomeClick(isStrong = false) {
+            const context = ensureAudioContext();
+            if (!context) return;
 
-            const startTime = when !== undefined
-                ? Math.max(ctxAudio.currentTime, when)
-                : ctxAudio.currentTime;
-
-            const osc = ctxAudio.createOscillator();
-            const gain = ctxAudio.createGain();
+            const now = context.currentTime;
+            const osc = context.createOscillator();
+            const bp = context.createBiquadFilter();
+            const gain = context.createGain();
 
             osc.type = "triangle";
-            osc.frequency.setValueAtTime(isStrong ? 1280 : 880, startTime);
-            osc.frequency.exponentialRampToValueAtTime(isStrong ? 540 : 420, startTime + 0.042);
+            osc.frequency.setValueAtTime(isStrong ? 1180 : 880, now);
+            osc.frequency.exponentialRampToValueAtTime(isStrong ? 560 : 440, now + 0.04);
 
-            const peak = isStrong ? 0.34 : 0.20;
-            gain.gain.setValueAtTime(0.0001, startTime);
-            gain.gain.linearRampToValueAtTime(peak, startTime + 0.002);
-            gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.055);
+            bp.type = "bandpass";
+            bp.frequency.setValueAtTime(isStrong ? 1400 : 1050, now);
+            bp.Q.value = 2.6;
 
-            osc.connect(gain);
-            gain.connect(masterCompressor);
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(isStrong ? 0.24 : 0.14, now + 0.002);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
 
-            osc.start(startTime);
-            osc.stop(startTime + 0.065);
+            osc.connect(bp);
+            bp.connect(gain);
+            gain.connect(masterCompressor || context.destination);
 
-            return {
-                cancel: () => {
-                    const now = ctxAudio.currentTime;
-                    if (startTime > now + 0.004) {
-                        try {
-                            gain.gain.cancelScheduledValues(now);
-                            gain.gain.setValueAtTime(0.0001, now);
-                            osc.stop(now + 0.005);
-                        } catch (_) {}
-                    }
-                }
-            };
+            osc.start(now);
+            osc.stop(now + 0.065);
         }
 
         // =========================================================================
-        // 11. CONTROLS, MODAL, DRECERES DE TECLAT I UTILITATS PWA
+        // 11. SUPORT PWA (SERVICE WORKER, INSTAL·LACIÓ I GENERADOR ?pwa=1)
         // =========================================================================
-        function setupControls() {
-            const bpmSlider = document.getElementById("bpmSlider");
-            if (bpmSlider) {
-                bpmSlider.value = String(bpm);
-                bpmSlider.addEventListener("input", (e) => setBpm(e.target.value));
-            }
-            setBpm(bpm);
-
-            const guideToggle = document.getElementById("guideSoundToggle");
-            if (guideToggle) {
-                guideToggle.addEventListener("change", () => {
-                    guideSoundDisabledByMic = false;
-                    if (isPlaying) {
-                        if (!guideToggle.checked) {
-                            cancelPendingAudioEvents(ev => ev.kind === "note");
-                        } else {
-                            const curBeat = getCurrentPlayheadBeat();
-                            activeNotes.forEach(n => {
-                                if (n.beat >= curBeat - 0.01 && !n.sounded) {
-                                    n.audioScheduled = false;
-                                }
-                            });
-                            runAudioScheduler();
-                        }
-                    }
-                });
-            }
-
-            const metronomeToggle = document.getElementById("metronomeToggle");
-            if (metronomeToggle) {
-                metronomeToggle.addEventListener("change", () => {
-                    saveRhythmSettings();
-                    if (isPlaying) {
-                        if (!metronomeToggle.checked) {
-                            cancelPendingAudioEvents(ev => ev.kind === "metro" && !ev.isCountIn);
-                        } else {
-                            const curBeat = getCurrentPlayheadBeat();
-                            if (curBeat >= 0) {
-                                lastScheduledMetroBeat = Math.min(lastScheduledMetroBeat, Math.floor(curBeat - 0.005));
-                                runAudioScheduler();
-                            }
-                        }
-                    }
-                });
-            }
-
-            const countInToggle = document.getElementById("countInToggle");
-            if (countInToggle) {
-                countInToggle.addEventListener("change", saveRhythmSettings);
-            }
-
-            const showNamesToggle = document.getElementById("showNamesToggle");
-            if (showNamesToggle) {
-                showNamesToggle.addEventListener("change", () => drawScene());
-            }
-
-            const showFingeringToggle = document.getElementById("showFingeringToggle");
-            if (showFingeringToggle) {
-                showFingeringToggle.addEventListener("change", () => drawScene());
-            }
-
-            const noRepeatToggle = document.getElementById("noRepeatToggle");
-            if (noRepeatToggle) {
-                noRepeatToggle.addEventListener("change", () => {
-                    noRepeat = Boolean(noRepeatToggle.checked);
-                    resetGame(false);
-                });
-            }
-
-            // Dreceres de teclat pràctiques per a ordinador
-            document.addEventListener("keydown", (e) => {
-                const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
-                if (tag === "input" || tag === "textarea" || tag === "select") return;
-                const modalOpen = !document.getElementById("messageModal")?.classList.contains("hidden");
-
-                if (e.code === "Escape" && modalOpen) {
-                    closeModal();
-                    return;
-                }
-                if (modalOpen) return;
-
-                if (e.code === "Space") {
-                    e.preventDefault();
-                    togglePlayPause();
-                } else if (e.key === "r" || e.key === "R") {
-                    resetGame(true, true);
-                } else if (e.key === "s" || e.key === "S") {
-                    shuffleRandomNotes();
-                }
-            });
-        }
-
-        function showModal(title, message, stats = null, isRoundEnd = false) {
-            const modal = document.getElementById("messageModal");
-            const titleEl = document.getElementById("modalTitle");
-            const msgEl = document.getElementById("modalMessage");
-            const statsEl = document.getElementById("modalStats");
-            const actionsEl = document.getElementById("modalActions");
-            if (!modal || !titleEl || !msgEl || !statsEl || !actionsEl) return;
-
-            titleEl.textContent = title;
-            msgEl.textContent = message;
-
-            if (Array.isArray(stats) && stats.length > 0) {
-                statsEl.innerHTML = stats.map(s => `
-                    <div class="rounded-2xl border px-2.5 py-2 ${s.cls || 'bg-slate-50 border-slate-200 text-slate-700'}">
-                        <div class="text-[11px] font-bold opacity-80">${s.label}</div>
-                        <div class="text-base sm:text-lg font-bold">${s.value}</div>
-                    </div>
-                `).join("");
-                statsEl.classList.remove("hidden");
-            } else {
-                statsEl.innerHTML = "";
-                statsEl.classList.add("hidden");
-            }
-
-            if (isRoundEnd) {
-                actionsEl.innerHTML = `
-                    <button type="button" onclick="repeatCurrentExercise(true)" class="w-full min-h-[44px] bg-green-500 hover:bg-green-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
-                        ↺ Repetir el mateix exercici
-                    </button>
-                    <button type="button" onclick="startNewExercise(true)" class="w-full min-h-[44px] bg-purple-500 hover:bg-purple-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
-                        🎲 Nou exercici aleatori
-                    </button>
-                    <button type="button" onclick="closeModal()" class="w-full min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 px-6 rounded-full transition cursor-pointer">
-                        Tancar
-                    </button>
-                `;
-            } else {
-                actionsEl.innerHTML = `
-                    <button type="button" onclick="closeModal()" class="w-full min-h-[44px] bg-green-500 hover:bg-green-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
-                        D'acord!
-                    </button>
-                `;
-            }
-
-            modal.classList.remove("hidden");
-        }
-
-        function closeModal() {
-            const modal = document.getElementById("messageModal");
-            if (modal) modal.classList.add("hidden");
-        }
-
         function isIosDevice() {
-            return /iphone|ipad|ipod/i.test(navigator.userAgent || "") ||
-                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-        }
-
-        function initPwaSupport() {
-            updateInstallPwaUI();
-
-            if ("serviceWorker" in navigator && (window.isSecureContext || location.hostname === "localhost")) {
-                navigator.serviceWorker.register("./sw.js").catch((err) => {
-                    console.debug("Service Worker no registrat:", err);
-                });
-            }
-
-            try {
-                const params = new URLSearchParams(window.location.search);
-                if (params.get("pwa") === "1") {
-                    setTimeout(() => openPwaGeneratorModal(), 260);
-                }
-            } catch (_) {}
+            const ua = window.navigator.userAgent || "";
+            return /iPad|iPhone|iPod/.test(ua) || (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
         }
 
         function updateInstallPwaUI() {
             const btn = document.getElementById("installPwaBtn");
             if (!btn) return;
-            const shouldShow = !isStandaloneApp() && (deferredInstallPrompt !== null || isIosDevice());
-            btn.classList.toggle("hidden", !shouldShow);
+            const isTopWindow = window.self === window.top;
+            const canShowInstall = isTopWindow && !isStandaloneApp() && (Boolean(deferredInstallPrompt) || isIosDevice());
+            btn.classList.toggle("hidden", !canShowInstall);
         }
 
         async function installPwaApp() {
             if (deferredInstallPrompt) {
                 try {
                     deferredInstallPrompt.prompt();
-                    const choice = await deferredInstallPrompt.userChoice;
-                    if (choice && choice.outcome === "accepted") {
+                    const { outcome } = await deferredInstallPrompt.userChoice;
+                    if (outcome === "accepted") {
                         deferredInstallPrompt = null;
                         updateInstallPwaUI();
                     }
-                } catch (_) {}
+                } catch (err) {
+                    console.warn("No s'ha pogut mostrar la instal·lació PWA:", err);
+                }
                 return;
             }
 
-            if (isIosDevice()) {
+            if (isIosDevice() && !isStandaloneApp()) {
                 showModal(
-                    "📲 Instal·lar a iPhone o iPad",
-                    "Per afegir Guitarra Màgica com una aplicació a la pantalla d'inici:\n\n1. Assegura't que l'has obert amb Safari.\n2. Toca el botó Compartir (quadrat amb fletxa cap amunt).\n3. Tria «Afegir a la pantalla d'inici».\n4. Prem «Afegir» a dalt a la dreta."
+                    "Instal·lar Guitarra Màgica a iPhone/iPad",
+                    "1. Obre aquesta pàgina amb Safari.\n2. Toca el botó Compartir (quadrat amb fletxa cap amunt).\n3. Tria «Afegir a la pantalla d'inici».\n4. Toca «Afegir» i ja la tindràs com una app a pantalla completa i fora de línia!"
                 );
-                return;
+            }
+        }
+
+        function initPwaSupport() {
+            updateInstallPwaUI();
+
+            // Registra el Service Worker quan la pàgina corre sota HTTPS / localhost fora d'iframe
+            const isTopWindow = window.self === window.top;
+            if ("serviceWorker" in navigator && window.isSecureContext && isTopWindow) {
+                navigator.serviceWorker.register("./sw.js", { scope: "./" })
+                    .then((reg) => {
+                        // Quan hi ha una versió nova (p. ex. puges un nou index.html), activa-la automàticament
+                        reg.addEventListener("updatefound", () => {
+                            const newWorker = reg.installing;
+                            if (!newWorker) return;
+                            newWorker.addEventListener("statechange", () => {
+                                if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+                                    showToast("🔄 Nova versió disponible. S'actualitzarà en recarregar.");
+                                }
+                            });
+                        });
+                    })
+                    .catch((err) => {
+                        console.warn("Service Worker no registrat:", err);
+                    });
             }
 
-            showModal(
-                "📲 Instal·lar Guitarra Màgica",
-                "Pots instal·lar l'app des del menú del navegador (⋮ → Instal·lar aplicació) o des de la icona d'instal·lació de la barra d'adreces."
-            );
+            // Assistent discret per descarregar els fitxers PWA amb ?pwa=1 (per publicar a GitHub Pages)
+            const params = new URLSearchParams(window.location.search);
+            if (params.get("pwa") === "1") {
+                setTimeout(openPwaAssetsModal, 250);
+            }
         }
 
         function getPwaIconSvgMarkup() {
@@ -4957,6 +4408,7 @@ self.addEventListener("fetch", (event) => {
                     canvas.height = size;
                     const c = canvas.getContext("2d");
                     if (squareBg) {
+                        // Fons quadrat complet per a apple-touch-icon (iOS hi aplica la seva pròpia màscara)
                         const grad = c.createLinearGradient(0, 0, size, size);
                         grad.addColorStop(0, "#34d399");
                         grad.addColorStop(1, "#14b8a6");
@@ -4970,63 +4422,61 @@ self.addEventListener("fetch", (event) => {
                         else reject(new Error("No s'ha pogut generar el PNG."));
                     }, "image/png");
                 };
-                img.onerror = (err) => {
+                img.onerror = () => {
                     URL.revokeObjectURL(url);
-                    reject(err);
+                    reject(new Error("No s'ha pogut carregar la icona SVG."));
                 };
                 img.src = url;
             });
         }
 
-        async function downloadPwaAsset(kind) {
+        async function downloadPwaAsset(assetId) {
             try {
-                if (kind === "manifest" || kind === "all") {
+                if (assetId === "manifest") {
                     triggerBlobDownload(new Blob([getPwaManifestJson()], { type: "application/manifest+json;charset=utf-8" }), "manifest.json");
-                }
-                if (kind === "sw" || kind === "all") {
-                    if (kind === "all") await new Promise(r => setTimeout(r, 180));
-                    triggerBlobDownload(new Blob([getPwaSwJs()], { type: "text/javascript;charset=utf-8" }), "sw.js");
-                }
-                if (kind === "svg" || kind === "all") {
-                    if (kind === "all") await new Promise(r => setTimeout(r, 180));
+                } else if (assetId === "sw") {
+                    triggerBlobDownload(new Blob([getPwaSwJs()], { type: "application/javascript;charset=utf-8" }), "sw.js");
+                } else if (assetId === "svg") {
                     triggerBlobDownload(new Blob([getPwaIconSvgMarkup()], { type: "image/svg+xml;charset=utf-8" }), "icon.svg");
+                } else if (assetId === "png192") {
+                    const blob = await renderIconPngBlob(192, false);
+                    triggerBlobDownload(blob, "icon-192.png");
+                } else if (assetId === "png512") {
+                    const blob = await renderIconPngBlob(512, false);
+                    triggerBlobDownload(blob, "icon-512.png");
+                } else if (assetId === "apple") {
+                    const blob = await renderIconPngBlob(180, true);
+                    triggerBlobDownload(blob, "apple-touch-icon.png");
+                } else if (assetId === "all") {
+                    const ids = ["manifest", "sw", "svg", "png192", "png512", "apple"];
+                    for (const id of ids) {
+                        await downloadPwaAsset(id);
+                        await new Promise(r => setTimeout(r, 260));
+                    }
+                    showToast("📦 6 fitxers PWA descarregats!");
+                    return;
                 }
-                if (kind === "png192" || kind === "all") {
-                    if (kind === "all") await new Promise(r => setTimeout(r, 180));
-                    const b192 = await renderIconPngBlob(192, false);
-                    triggerBlobDownload(b192, "icon-192.png");
-                }
-                if (kind === "png512" || kind === "all") {
-                    if (kind === "all") await new Promise(r => setTimeout(r, 180));
-                    const b512 = await renderIconPngBlob(512, false);
-                    triggerBlobDownload(b512, "icon-512.png");
-                }
-                if (kind === "apple" || kind === "all") {
-                    if (kind === "all") await new Promise(r => setTimeout(r, 180));
-                    const bApple = await renderIconPngBlob(180, true);
-                    triggerBlobDownload(bApple, "apple-touch-icon.png");
-                }
-                if (kind === "all") {
-                    showToast("📦 Descarregant els 6 fitxers PWA!");
-                }
+                showToast("✅ Fitxer descarregat.");
             } catch (err) {
-                console.error("Error generant fitxers PWA:", err);
-                showToast("⚠️ Error generant algun fitxer PWA.");
+                console.warn("Error descarregant fitxer PWA:", err);
+                showToast("⚠️ Error generant el fitxer.");
             }
         }
 
-        function openPwaGeneratorModal() {
+        function openPwaAssetsModal() {
             const modal = document.getElementById("messageModal");
             const titleEl = document.getElementById("modalTitle");
             const msgEl = document.getElementById("modalMessage");
             const statsEl = document.getElementById("modalStats");
             const actionsEl = document.getElementById("modalActions");
-            if (!modal || !titleEl || !msgEl || !statsEl || !actionsEl) return;
+            if (!modal || !titleEl || !msgEl || !actionsEl) return;
 
             titleEl.textContent = "📦 Fitxers PWA per a GitHub Pages";
-            msgEl.textContent = "Descarrega els 6 fitxers de suport i puja'ls a la carpeta principal del teu repositori de GitHub juntament amb index.html.";
-            statsEl.innerHTML = "";
-            statsEl.classList.add("hidden");
+            msgEl.textContent = "Descarrega aquests 6 fitxers i puja'ls al teu repositori de GitHub juntament amb index.html perquè Guitarra Màgica es pugui instal·lar com una app i funcioni fora de línia.";
+            if (statsEl) {
+                statsEl.innerHTML = "";
+                statsEl.classList.add("hidden");
+            }
             actionsEl.innerHTML = `
                 <button type="button" onclick="downloadPwaAsset('all')" class="w-full min-h-[44px] bg-teal-500 hover:bg-teal-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
                     ⬇ Descarregar tots els 6 fitxers
@@ -5044,6 +4494,65 @@ self.addEventListener("fetch", (event) => {
                 </button>
             `;
             modal.classList.remove("hidden");
+        }
+
+        // =========================================================================
+        // 12. MODAL GENÈRIC (SUBSTITUT D'ALERT / RESUM DE FINAL D'EXERCICI)
+        // =========================================================================
+        function showModal(title, message, stats = null, showExerciseActions = false) {
+            const modal = document.getElementById("messageModal");
+            const titleEl = document.getElementById("modalTitle");
+            const msgEl = document.getElementById("modalMessage");
+            const statsEl = document.getElementById("modalStats");
+            const actionsEl = document.getElementById("modalActions");
+            if (!modal || !titleEl || !msgEl) return;
+
+            titleEl.textContent = title;
+            msgEl.textContent = message;
+
+            if (statsEl) {
+                if (Array.isArray(stats) && stats.length > 0) {
+                    statsEl.innerHTML = stats.map(s => `
+                        <div class="rounded-2xl border px-2 py-2.5 ${s.cls || 'bg-slate-50 border-slate-200 text-slate-700'}">
+                            <div class="text-[11px] font-bold opacity-80 leading-tight">${s.label}</div>
+                            <div class="text-base sm:text-lg font-bold leading-tight mt-0.5">${s.value}</div>
+                        </div>
+                    `).join("");
+                    statsEl.classList.remove("hidden");
+                } else {
+                    statsEl.innerHTML = "";
+                    statsEl.classList.add("hidden");
+                }
+            }
+
+            if (actionsEl) {
+                if (showExerciseActions) {
+                    actionsEl.innerHTML = `
+                        <button type="button" onclick="repeatCurrentExercise(true)" class="w-full min-h-[44px] bg-green-500 hover:bg-green-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
+                            ↺ Repetir exercici
+                        </button>
+                        <button type="button" onclick="startNewExercise(true)" class="w-full min-h-[44px] bg-purple-500 hover:bg-purple-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
+                            🎲 Nou exercici
+                        </button>
+                        <button type="button" onclick="closeModal()" class="w-full min-h-[40px] bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-bold py-2 px-6 rounded-full transition cursor-pointer">
+                            Tancar
+                        </button>
+                    `;
+                } else {
+                    actionsEl.innerHTML = `
+                        <button type="button" onclick="closeModal()" class="w-full min-h-[44px] bg-green-500 hover:bg-green-600 active:scale-95 text-white font-bold py-2.5 px-6 rounded-full shadow-md transition cursor-pointer">
+                            D'acord!
+                        </button>
+                    `;
+                }
+            }
+
+            modal.classList.remove("hidden");
+        }
+
+        function closeModal() {
+            const modal = document.getElementById("messageModal");
+            if (modal) modal.classList.add("hidden");
         }
     </script>
 </body>
