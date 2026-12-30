@@ -786,12 +786,8 @@
         let metronomeDotTimer = null;
 
         let lastFrameTime = null;
-        // Rellotge d'àudio compartit amb el pentagrama i planificador anticipat.
-        let audioBeatOrigin = 0;
-        let audioScheduleTimer = null;
-        let nextGuideIndex = 0;
-        let nextClickBeat = 0;
-        const scheduledGuideVoices = new Set();
+        let audioBeatOrigin = 0, audioScheduleTimer = null, nextGuideIndex = 0, nextClickBeat = 0;
+        const scheduledVoices = new Set();
         let rafId = null;
 
         let score = 0;
@@ -1249,9 +1245,7 @@
                 elapsedBeats = (audioCtx.currentTime - audioBeatOrigin) * bpm / 60;
                 bpm = newBpm;
                 startScheduledAudio();
-            } else {
-                bpm = newBpm;
-            }
+            } else bpm = newBpm;
 
             const bpmSlider = document.getElementById("bpmSlider");
             const bpmValue = document.getElementById("bpmValue");
@@ -1453,55 +1447,39 @@
             }
         }
 
+        // Programacio d'audio anticipada i rellotge compartit amb el pentagrama.
         function stopScheduledAudio() {
             if (audioScheduleTimer !== null) clearInterval(audioScheduleTimer);
             audioScheduleTimer = null;
-            scheduledGuideVoices.forEach(voice => {
-                try { voice.src.stop(); } catch (_) {}
-                try { voice.nailSrc?.stop(); } catch (_) {}
-            });
-            scheduledGuideVoices.clear();
+            scheduledVoices.forEach(v => { try { v.src.stop(); } catch (_) {} try { v.nail?.stop(); } catch (_) {} });
+            scheduledVoices.clear();
             activeVoicesByString.clear();
         }
-
-        function scheduleGuideAudio() {
-            if (!isPlaying || !audioCtx || audioCtx.state !== "running") return;
-            const now = audioCtx.currentTime;
-            const horizon = now + 0.22;
-            const secondsPerBeat = 60 / bpm;
-            const guideOn = Boolean(document.getElementById("guideSoundToggle")?.checked);
+        function scheduleAudioAhead() {
+            if (!isPlaying || !audioCtx || audioCtx.state !== 'running') return;
+            const now = audioCtx.currentTime, horizon = now + 0.20, spb = 60 / bpm;
             while (nextGuideIndex < activeNotes.length) {
-                const note = activeNotes[nextGuideIndex];
-                const when = audioBeatOrigin + note.beat * secondsPerBeat;
+                const n = activeNotes[nextGuideIndex], when = audioBeatOrigin + n.beat * spb;
                 if (when > horizon) break;
                 nextGuideIndex++;
-                if (!guideOn || when < now - 0.025) continue;
-                const fracBeat = note.beat - Math.floor(note.beat);
-                const onBeat = Math.abs(fracBeat) < 0.01;
-                const downbeat = onBeat && Math.floor(note.beat) % timeSignature === 0;
-                playGuitarNote(note.freq, note.duration * secondsPerBeat, {
-                    string: note.string, fret: note.fret,
-                    velocity: downbeat ? 1 : (onBeat ? 0.90 : 0.78),
-                    when: Math.max(now + 0.003, when), scheduled: true
-                });
+                if (when < now - 0.025 || !document.getElementById('guideSoundToggle')?.checked) continue;
+                const onBeat = Math.abs(n.beat - Math.floor(n.beat)) < 0.01;
+                playGuitarNote(n.freq, n.duration * spb, { string:n.string, fret:n.fret,
+                    velocity: onBeat && Math.floor(n.beat) % timeSignature === 0 ? 1 : (onBeat ? 0.90 : 0.78),
+                    when:Math.max(now + 0.003, when), scheduled:true });
             }
             while (nextClickBeat < timeSignature * measureCount) {
-                const beat = nextClickBeat;
-                const when = audioBeatOrigin + beat * secondsPerBeat;
+                const beat = nextClickBeat, when = audioBeatOrigin + beat * spb;
                 if (when > horizon) break;
                 nextClickBeat++;
-                if (when < now - 0.025) continue;
-                if (beat < 0 || document.getElementById("metronomeToggle")?.checked) {
+                if (when >= now - 0.025 && (beat < 0 || document.getElementById('metronomeToggle')?.checked))
                     playMetronomeClick(beat % timeSignature === 0, Math.max(now + 0.003, when));
-                }
             }
         }
-
         function startScheduledAudio() {
             if (!audioCtx) return;
             stopScheduledAudio();
-            // Genera els buffers abans de començar el rellotge, mai durant el pas de les notes.
-            if (document.getElementById("guideSoundToggle")?.checked) {
+            if (document.getElementById('guideSoundToggle')?.checked) {
                 const unique = new Map();
                 activeNotes.forEach(n => unique.set(`${n.freq}_${n.string}_${n.fret}`, n));
                 unique.forEach(n => getGuitarPluckBuffer(n.freq, n.string, n.fret));
@@ -1510,10 +1488,9 @@
             nextGuideIndex = activeNotes.findIndex(n => n.beat >= elapsedBeats - 0.001);
             if (nextGuideIndex < 0) nextGuideIndex = activeNotes.length;
             nextClickBeat = Math.ceil(elapsedBeats - 0.001);
-            scheduleGuideAudio();
-            audioScheduleTimer = setInterval(scheduleGuideAudio, 25);
+            scheduleAudioAhead();
+            audioScheduleTimer = setInterval(scheduleAudioAhead, 25);
         }
-
         function togglePlayPause() {
             ensureAudioContext();
 
@@ -2260,11 +2237,9 @@
 
             if (isPlaying) {
                 const totalBeats = timeSignature * measureCount;
-                if (audioCtx && audioCtx.state === "running") {
-                    elapsedBeats = (audioCtx.currentTime - audioBeatOrigin) * bpm / 60;
-                } else {
-                    elapsedBeats += dt * (bpm / 60);
-                }
+                elapsedBeats = audioCtx && audioCtx.state === 'running'
+                    ? (audioCtx.currentTime - audioBeatOrigin) * bpm / 60
+                    : elapsedBeats + dt * (bpm / 60);
 
                 const currentBeatIdx = Math.floor(elapsedBeats);
                 const metroOn = Boolean(document.getElementById("metronomeToggle")?.checked);
@@ -2278,7 +2253,7 @@
                         const countNum = currentBeatIdx + timeSignature + 1;
                         const dotIdx = (countNum - 1) % timeSignature;
                         pulseMetronomeDot(dotIdx, true);
-                        // El clic ja està programat amb el rellotge d'àudio.
+                        // Clic programat pel rellotge d'audio.
                         if (badge) badge.textContent = `Precompte: ${countNum} ⏱`;
                     }
                 } else {
@@ -2288,7 +2263,7 @@
                         const beatInBar = currentBeatIdx % timeSignature;
                         pulseMetronomeDot(beatInBar, false);
                         if (metroOn) {
-                            // El clic ja està programat amb el rellotge d'àudio.
+                            // Clic programat pel rellotge d'audio.
                         }
                     }
                 }
@@ -2301,7 +2276,7 @@
                         if (badge) {
                             badge.textContent = `♪ ${note.name} · Trast ${note.fret}`;
                         }
-                        // El so guia es programa anticipadament fora del bucle visual.
+                        // So guia programat anticipadament, independent dels fotogrames.
                     }
 
                     if (!note.fadedEffectSpawned && elapsedBeats >= note.beat) {
@@ -2314,7 +2289,7 @@
 
                     if (micActive && note.status === "pending") {
                         const { late } = getNoteMicWindow(note);
-                        if (elapsedBeats > note.beat + late) {
+                        if (elapsedBeats - micAnalysisLatencyBeats() > note.beat + late) {
                             markNoteError(note, null, null, true);
                         }
                     }
@@ -3491,6 +3466,14 @@
          * Calcula la finestra rítmica exactament alineada amb el pas del cap de la nota
          * pel segment verd, evitant qualsevol solapament entre notes ràpides consecutives.
          */
+        // El YIN analitza una finestra d'audio anterior al moment de lectura.
+        // Compensem aquesta latencia en lloc de demanar que l'alumne anticipi la pulsacio.
+        function micAnalysisLatencyBeats() {
+            if (!audioCtx || !micAnalyser) return 0;
+            const seconds = Math.min(0.105, Math.max(0.035,
+                micAnalyser.fftSize / (2 * audioCtx.sampleRate) + 0.018));
+            return seconds * bpm / 60;
+        }
         function getNoteMicWindow(note) {
             const safeSpacing = Math.max(40, noteSpacingPx);
             const noteHeadHalfW = lineSpacing * 0.55;
@@ -3563,7 +3546,8 @@
             }
 
             // Troba totes les notes pendents que ara mateix són dins l'amplada del segment verd
-            const pendingInSegment = (isPlaying && elapsedBeats >= 0)
+            const heardBeat = elapsedBeats - micAnalysisLatencyBeats();
+            const pendingInSegment = (isPlaying && heardBeat >= 0)
                 ? activeNotes.filter(n => {
                     if (n.status !== "pending") return false;
                     const { early, late } = getNoteMicWindow(n);
@@ -4145,11 +4129,11 @@
             toneFilter.connect(env);
             env.connect(guitarBodyBus);
 
-            const scheduledVoice = { src, env, nailSrc: null };
-            if (opts.scheduled) scheduledGuideVoices.add(scheduledVoice);
-            activeVoicesByString.set(sNum, scheduledVoice);
+            const voice = {src, env, nail:null};
+            if (opts.scheduled) scheduledVoices.add(voice);
+            activeVoicesByString.set(sNum, voice);
             src.onended = () => {
-                scheduledGuideVoices.delete(scheduledVoice);
+                scheduledVoices.delete(voice);
                 if (activeVoicesByString.get(sNum)?.src === src) {
                     activeVoicesByString.delete(sNum);
                 }
@@ -4177,7 +4161,7 @@
                 nailSrc.connect(nailBp);
                 nailBp.connect(nailEnv);
                 nailEnv.connect(guitarBodyBus);
-                scheduledVoice.nailSrc = nailSrc;
+                voice.nail = nailSrc;
                 nailSrc.start(now);
                 nailSrc.stop(now + 0.03);
             }
