@@ -2357,10 +2357,12 @@
             if (staffW < 520) {
                 lineSpacing = Math.max(11.5, Math.min(16, staffH / 18.2));
                 const noteHeadHalfW = lineSpacing * 0.55;
+                // Afegeix un marge subtil a cada banda perquè el segment superi lleugerament el cap de les notes
+                const hitZoneHalfW = noteHeadHalfW + Math.max(5, lineSpacing * 0.32);
                 clefX = 36;
                 timeSigX = 68;
-                hitZoneLeftPx = noteHeadHalfW;
-                hitZoneRightPx = noteHeadHalfW;
+                hitZoneLeftPx = hitZoneHalfW;
+                hitZoneRightPx = hitZoneHalfW;
                 hitZoneX = 116;
                 const baseSpacing = Math.max(82, Math.min(110, (staffW - hitZoneX - 34) / 3.2));
                 if (hasSixteenth) {
@@ -2375,10 +2377,12 @@
                 const minLs = isShortCanvas ? 11.5 : 16;
                 lineSpacing = Math.max(minLs, Math.min(18.5, staffH / 17.4));
                 const noteHeadHalfW = lineSpacing * 0.55;
+                // Afegeix un marge subtil a cada banda perquè el segment superi lleugerament el cap de les notes
+                const hitZoneHalfW = noteHeadHalfW + Math.max(5, lineSpacing * 0.32);
                 clefX = isShortCanvas ? 40 : 46;
                 timeSigX = isShortCanvas ? 78 : 88;
-                hitZoneLeftPx = noteHeadHalfW;
-                hitZoneRightPx = noteHeadHalfW;
+                hitZoneLeftPx = hitZoneHalfW;
+                hitZoneRightPx = hitZoneHalfW;
                 hitZoneX = isShortCanvas ? 136 : 156;
                 const baseSpacing = Math.max(104, Math.min(138, (staffW - hitZoneX - 58) / 5.2));
                 if (hasSixteenth) {
