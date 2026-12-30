@@ -811,6 +811,8 @@
         let micTimerId = null;
         let micFeedbackTimer = null;
         let prevMicRms = 0;
+        let lastMicOnsetBeat = -999;
+        let micRmsFloor = 0.008;
         let wrongNoteTracker = { uid: null, freq: 0, count: 0 };
         let lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
         let guideSoundDisabledByMic = false;
@@ -3334,6 +3336,8 @@
                 micBuffer = new Float32Array(micAnalyser.fftSize);
                 micActive = true;
                 prevMicRms = 0;
+                micRmsFloor = 0.008;
+                lastMicOnsetBeat = -999;
                 wrongNoteTracker = { uid: null, freq: 0, count: 0 };
                 lastEvaluatedNote = { freq: 0, beat: -999, noteBeat: -999, rms: 0 };
 
@@ -3355,7 +3359,7 @@
                     setMicReadoutFeedback("🎤 Escoltant...", "neutral");
                 }
 
-                micTimerId = setInterval(analyzeMicrophone, 45);
+                micTimerId = setInterval(analyzeMicrophone, isMobileAudioDevice() ? 30 : 45);
                 showToast(
                     guideSoundDisabledByMic
                         ? "🎤 Micròfon activat! (So guia pausat)"
@@ -3543,7 +3547,11 @@
             micAnalyser.getFloatTimeDomainData(micBuffer);
 
             const { freq, rms } = detectPitchYIN(micBuffer, audioCtx.sampleRate);
-            const isOnset = rms > Math.max(0.022, prevMicRms * 1.38);
+            // Atac adaptatiu: compara amb el nivell de fons i amb la lectura anterior.
+            micRmsFloor = 0.97 * micRmsFloor + 0.03 * Math.min(rms, micRmsFloor * 1.3);
+            const isOnset = rms > Math.max(0.017, micRmsFloor * 2.1) &&
+                rms > Math.max(0.008, prevMicRms * 1.22);
+            if (isOnset) lastMicOnsetBeat = elapsedBeats - micAnalysisLatencyBeats();
             prevMicRms = rms;
 
             if (!Number.isFinite(freq) || freq < 72 || freq > 480) {
@@ -3597,7 +3605,9 @@
 
             if (semitoneErr <= 0.56) {
                 // Si dues notes seguides tenen la mateixa altura, espera un nou atac o arribar al temps exacte
-                if (matchesPrevPitch && !isOnset && elapsedBeats < targetPending.beat - 0.04) {
+                if (matchesPrevPitch && !isOnset &&
+                    lastMicOnsetBeat < targetPending.beat - Math.min(0.06 * bpm / 60, targetPending.duration * 0.20) &&
+                    heardBeat < targetPending.beat + Math.min(0.04 * bpm / 60, targetPending.duration * 0.12)) {
                     return;
                 }
 
@@ -3649,7 +3659,7 @@
                     wrongNoteTracker = { uid: targetPending.uid, freq, count: 1 };
                 }
 
-                if (wrongNoteTracker.count >= 2) {
+                if (wrongNoteTracker.count >= (isMobileAudioDevice() ? 3 : 2)) {
                     markNoteError(targetPending, closest, freq, true);
                 }
             } else {
@@ -3662,6 +3672,9 @@
          * evita errors d'octava a les cordes greus (5a i 6a), rebutja sorolls no periòdics (com clics
          * del metrònom) i afina la freqüència amb interpolació parabòlica.
          */
+        function isMobileAudioDevice() {
+            return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+        }
         function detectPitchYIN(buffer, sampleRate) {
             const SIZE = buffer.length;
             let rms = 0;
@@ -3677,7 +3690,10 @@
             const maxFreq = 490;
             const minLag = Math.max(2, Math.floor(sampleRate / maxFreq));
             const maxLag = Math.min(Math.floor(SIZE * 0.52), Math.ceil(sampleRate / minFreq));
-            const windowSize = Math.min(2048, SIZE - maxLag - 1);
+            // Al mobil, menys operacions per lectura. 1536 mostres encara
+            // cobreixen diversos periodes de la sisena corda (Mi2).
+            const windowSize = Math.min(isMobileAudioDevice() ? 1536 : 2048, SIZE - maxLag - 1);
+            const sampleStep = isMobileAudioDevice() ? 2 : 1;
             if (windowSize < 256 || maxLag <= minLag) {
                 return { freq: -1, rms, confidence: 0 };
             }
@@ -3685,7 +3701,7 @@
             const diff = new Float32Array(maxLag + 1);
             for (let tau = 1; tau <= maxLag; tau++) {
                 let sum = 0;
-                for (let j = 0; j < windowSize; j++) {
+                for (let j = 0; j < windowSize; j += sampleStep) {
                     const delta = buffer[j] - buffer[j + tau];
                     sum += delta * delta;
                 }
