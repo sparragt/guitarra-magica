@@ -786,6 +786,12 @@
         let metronomeDotTimer = null;
 
         let lastFrameTime = null;
+        // Rellotge d'àudio compartit amb el pentagrama i planificador anticipat.
+        let audioBeatOrigin = 0;
+        let audioScheduleTimer = null;
+        let nextGuideIndex = 0;
+        let nextClickBeat = 0;
+        const scheduledGuideVoices = new Set();
         let rafId = null;
 
         let score = 0;
@@ -1238,7 +1244,14 @@
         function setBpm(nextBpm) {
             const parsed = parseInt(nextBpm, 10);
             if (Number.isNaN(parsed)) return;
-            bpm = Math.max(BPM_MIN, Math.min(BPM_MAX, parsed));
+            const newBpm = Math.max(BPM_MIN, Math.min(BPM_MAX, parsed));
+            if (isPlaying && audioCtx && newBpm !== bpm) {
+                elapsedBeats = (audioCtx.currentTime - audioBeatOrigin) * bpm / 60;
+                bpm = newBpm;
+                startScheduledAudio();
+            } else {
+                bpm = newBpm;
+            }
 
             const bpmSlider = document.getElementById("bpmSlider");
             const bpmValue = document.getElementById("bpmValue");
@@ -1440,6 +1453,67 @@
             }
         }
 
+        function stopScheduledAudio() {
+            if (audioScheduleTimer !== null) clearInterval(audioScheduleTimer);
+            audioScheduleTimer = null;
+            scheduledGuideVoices.forEach(voice => {
+                try { voice.src.stop(); } catch (_) {}
+                try { voice.nailSrc?.stop(); } catch (_) {}
+            });
+            scheduledGuideVoices.clear();
+            activeVoicesByString.clear();
+        }
+
+        function scheduleGuideAudio() {
+            if (!isPlaying || !audioCtx || audioCtx.state !== "running") return;
+            const now = audioCtx.currentTime;
+            const horizon = now + 0.22;
+            const secondsPerBeat = 60 / bpm;
+            const guideOn = Boolean(document.getElementById("guideSoundToggle")?.checked);
+            while (nextGuideIndex < activeNotes.length) {
+                const note = activeNotes[nextGuideIndex];
+                const when = audioBeatOrigin + note.beat * secondsPerBeat;
+                if (when > horizon) break;
+                nextGuideIndex++;
+                if (!guideOn || when < now - 0.025) continue;
+                const fracBeat = note.beat - Math.floor(note.beat);
+                const onBeat = Math.abs(fracBeat) < 0.01;
+                const downbeat = onBeat && Math.floor(note.beat) % timeSignature === 0;
+                playGuitarNote(note.freq, note.duration * secondsPerBeat, {
+                    string: note.string, fret: note.fret,
+                    velocity: downbeat ? 1 : (onBeat ? 0.90 : 0.78),
+                    when: Math.max(now + 0.003, when), scheduled: true
+                });
+            }
+            while (nextClickBeat < timeSignature * measureCount) {
+                const beat = nextClickBeat;
+                const when = audioBeatOrigin + beat * secondsPerBeat;
+                if (when > horizon) break;
+                nextClickBeat++;
+                if (when < now - 0.025) continue;
+                if (beat < 0 || document.getElementById("metronomeToggle")?.checked) {
+                    playMetronomeClick(beat % timeSignature === 0, Math.max(now + 0.003, when));
+                }
+            }
+        }
+
+        function startScheduledAudio() {
+            if (!audioCtx) return;
+            stopScheduledAudio();
+            // Genera els buffers abans de començar el rellotge, mai durant el pas de les notes.
+            if (document.getElementById("guideSoundToggle")?.checked) {
+                const unique = new Map();
+                activeNotes.forEach(n => unique.set(`${n.freq}_${n.string}_${n.fret}`, n));
+                unique.forEach(n => getGuitarPluckBuffer(n.freq, n.string, n.fret));
+            }
+            audioBeatOrigin = audioCtx.currentTime + 0.10 - elapsedBeats * 60 / bpm;
+            nextGuideIndex = activeNotes.findIndex(n => n.beat >= elapsedBeats - 0.001);
+            if (nextGuideIndex < 0) nextGuideIndex = activeNotes.length;
+            nextClickBeat = Math.ceil(elapsedBeats - 0.001);
+            scheduleGuideAudio();
+            audioScheduleTimer = setInterval(scheduleGuideAudio, 25);
+        }
+
         function togglePlayPause() {
             ensureAudioContext();
 
@@ -1450,6 +1524,7 @@
 
             if (isPlaying) {
                 isPlaying = false;
+                stopScheduledAudio();
                 lastFrameTime = null;
                 updatePlayPauseButton();
                 return;
@@ -1485,6 +1560,7 @@
 
             isPlaying = true;
             lastFrameTime = null;
+            startScheduledAudio();
             updatePlayPauseButton();
             startAnimationLoop();
         }
@@ -1524,6 +1600,7 @@
         }
 
         function resetGame(notify = false, keepNotes = false) {
+            stopScheduledAudio();
             isPlaying = false;
             isRoundCompleted = false;
             isCountingIn = false;
@@ -2118,6 +2195,7 @@
         }
 
         function finishExerciseRound() {
+            stopScheduledAudio();
             // Si quedava alguna nota pendent a l'últim instant amb el micròfon actiu, es registra com a error
             if (micActive) {
                 activeNotes.forEach(note => {
@@ -2182,7 +2260,11 @@
 
             if (isPlaying) {
                 const totalBeats = timeSignature * measureCount;
-                elapsedBeats += dt * (bpm / 60);
+                if (audioCtx && audioCtx.state === "running") {
+                    elapsedBeats = (audioCtx.currentTime - audioBeatOrigin) * bpm / 60;
+                } else {
+                    elapsedBeats += dt * (bpm / 60);
+                }
 
                 const currentBeatIdx = Math.floor(elapsedBeats);
                 const metroOn = Boolean(document.getElementById("metronomeToggle")?.checked);
@@ -2196,7 +2278,7 @@
                         const countNum = currentBeatIdx + timeSignature + 1;
                         const dotIdx = (countNum - 1) % timeSignature;
                         pulseMetronomeDot(dotIdx, true);
-                        playMetronomeClick(dotIdx === 0);
+                        // El clic ja està programat amb el rellotge d'àudio.
                         if (badge) badge.textContent = `Precompte: ${countNum} ⏱`;
                     }
                 } else {
@@ -2206,7 +2288,7 @@
                         const beatInBar = currentBeatIdx % timeSignature;
                         pulseMetronomeDot(beatInBar, false);
                         if (metroOn) {
-                            playMetronomeClick(beatInBar === 0);
+                            // El clic ja està programat amb el rellotge d'àudio.
                         }
                     }
                 }
@@ -2219,17 +2301,7 @@
                         if (badge) {
                             badge.textContent = `♪ ${note.name} · Trast ${note.fret}`;
                         }
-                        if (guideOn) {
-                            const fracBeat = note.beat - Math.floor(note.beat);
-                            const isDownbeat = Math.abs(fracBeat) < 0.01 && (Math.floor(note.beat) % timeSignature) === 0;
-                            const isOnBeat = Math.abs(fracBeat) < 0.01;
-                            const velocity = isDownbeat ? 1.0 : (isOnBeat ? 0.90 : 0.78);
-                            playGuitarNote(note.freq, note.duration * (60 / bpm), {
-                                string: note.string,
-                                fret: note.fret,
-                                velocity
-                            });
-                        }
+                        // El so guia es programa anticipadament fora del bucle visual.
                     }
 
                     if (!note.fadedEffectSpawned && elapsedBeats >= note.beat) {
@@ -4035,7 +4107,7 @@
             const buffer = getGuitarPluckBuffer(freq, sNum, fret);
             if (!buffer) return;
 
-            const now = context.currentTime;
+            const now = Math.max(context.currentTime, opts.when ?? context.currentTime);
 
             // Apagament realista si la mateixa corda torna a sonar abans que acabi la nota anterior
             const prevVoice = activeVoicesByString.get(sNum);
@@ -4073,8 +4145,11 @@
             toneFilter.connect(env);
             env.connect(guitarBodyBus);
 
-            activeVoicesByString.set(sNum, { src, env });
+            const scheduledVoice = { src, env, nailSrc: null };
+            if (opts.scheduled) scheduledGuideVoices.add(scheduledVoice);
+            activeVoicesByString.set(sNum, scheduledVoice);
             src.onended = () => {
+                scheduledGuideVoices.delete(scheduledVoice);
                 if (activeVoicesByString.get(sNum)?.src === src) {
                     activeVoicesByString.delete(sNum);
                 }
@@ -4102,16 +4177,17 @@
                 nailSrc.connect(nailBp);
                 nailBp.connect(nailEnv);
                 nailEnv.connect(guitarBodyBus);
+                scheduledVoice.nailSrc = nailSrc;
                 nailSrc.start(now);
                 nailSrc.stop(now + 0.03);
             }
         }
 
-        function playMetronomeClick(isStrong = false) {
+        function playMetronomeClick(isStrong = false, scheduledWhen = null) {
             const context = ensureAudioContext();
             if (!context) return;
 
-            const now = context.currentTime;
+            const now = scheduledWhen ?? context.currentTime;
             const osc = context.createOscillator();
             const bp = context.createBiquadFilter();
             const gain = context.createGain();
