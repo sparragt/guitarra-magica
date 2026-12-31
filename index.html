@@ -2247,7 +2247,12 @@
             showModal("🎉 Exercici completat!", msg, stats, true);
         }
 
-        function animationLoop(timestamp) {
+          // Ajusta la posicio visual al retard de sortida d'audio disponible.
+          function outputDelaySeconds() {
+            return audioCtx && Number.isFinite(audioCtx.outputLatency)
+                ? Math.max(0, Math.min(0.15, audioCtx.outputLatency)) : 0;
+          }
+          function animationLoop(timestamp) {
             if (lastFrameTime === null) {
                 lastFrameTime = timestamp;
             }
@@ -2269,7 +2274,7 @@
             if (isPlaying) {
                 const totalBeats = timeSignature * measureCount;
                 elapsedBeats = audioCtx && audioCtx.state === 'running'
-                    ? (audioCtx.currentTime - audioBeatOrigin) * bpm / 60
+                    ? (audioCtx.currentTime - audioBeatOrigin - outputDelaySeconds()) * bpm / 60
                     : elapsedBeats + dt * (bpm / 60);
 
                 const currentBeatIdx = Math.floor(elapsedBeats);
@@ -3510,7 +3515,7 @@
         function getNoteMicWindow(note) {
             const safeSpacing = Math.max(40, noteSpacingPx);
             const noteHeadHalfW = lineSpacing * 0.55;
-            let early = (hitZoneRightPx + noteHeadHalfW) / safeSpacing;
+            let early = (hitZoneRightPx + noteHeadHalfW) / safeSpacing; // primer contacte amb el segment
             let late = (hitZoneLeftPx + noteHeadHalfW) / safeSpacing;
 
             // Garanteix que una nota ràpida (corxera, treset o semicorxera) surti abans que entri la següent
@@ -3583,7 +3588,9 @@
             micRmsFloor = 0.97 * micRmsFloor + 0.03 * Math.min(rms, micRmsFloor * 1.3);
             const isOnset = rms > Math.max(0.017, micRmsFloor * 2.1) &&
                 rms > Math.max(0.008, prevMicRms * 1.22);
-            if (isOnset) lastMicOnsetBeat = elapsedBeats - micAnalysisLatencyBeats();
+            if (isOnset) lastMicOnsetBeat = isPlaying && audioCtx.state === 'running'
+                ? (audioCtx.currentTime - audioBeatOrigin - outputDelaySeconds()) * bpm / 60 - micAnalysisLatencyBeats()
+                : elapsedBeats - micAnalysisLatencyBeats();
             prevMicRms = rms;
 
             if (!Number.isFinite(freq) || freq < 72 || freq > 480) {
@@ -3592,8 +3599,11 @@
             }
 
             // Troba totes les notes pendents que ara mateix són dins l'amplada del segment verd
-            const heardBeat = elapsedBeats - micAnalysisLatencyBeats();
-            const pendingInSegment = (isPlaying && heardBeat >= 0)
+              const micNowBeat = isPlaying && audioCtx.state === 'running'
+                ? (audioCtx.currentTime - audioBeatOrigin - outputDelaySeconds()) * bpm / 60
+                : elapsedBeats;
+            const heardBeat = micNowBeat - micAnalysisLatencyBeats();
+            const pendingInSegment = (isPlaying && !isCountingIn)
                 ? activeNotes.filter(n => {
                     if (n.status !== "pending") return false;
                     const { early, late } = getNoteMicWindow(n);
