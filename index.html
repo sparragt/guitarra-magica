@@ -546,6 +546,10 @@
                             <input type="checkbox" id="noRepeatToggle" class="w-4 h-4 rounded accent-slate-700 cursor-pointer">
                             <span>Sense repetir</span>
                         </label>
+                        <label class="inline-flex items-center gap-1.5 bg-lime-50/90 border border-lime-200 rounded-full px-3 py-1.5 text-xs sm:text-sm font-bold text-lime-900 cursor-pointer select-none">
+                            <input type="checkbox" id="stepwiseToggle" class="w-4 h-4 rounded accent-lime-600 cursor-pointer">
+                            <span>Graus conjunts</span>
+                        </label>
                     </div>
 
                     <!-- Selector de mode de color: colors per corda vs. partitura negra clàssica -->
@@ -1298,6 +1302,18 @@
                 });
             }
 
+            const stepwiseToggle = document.getElementById("stepwiseToggle");
+            if (stepwiseToggle) {
+                stepwiseToggle.addEventListener("change", () => {
+                    if (stepwiseToggle.checked && !hasSelectedStepwisePair()) {
+                        stepwiseToggle.checked = false;
+                        showModal("No hi ha graus conjunts", "Selecciona almenys dues notes de graus consecutius (per exemple, Do i Re, o Mi i Fa) per activar aquesta opció.");
+                        return;
+                    }
+                    resetGame(false);
+                });
+            }
+
             const metronomeToggle = document.getElementById("metronomeToggle");
             if (metronomeToggle) {
                 metronomeToggle.addEventListener("change", () => saveRhythmSettings());
@@ -1624,35 +1640,46 @@
         }
 
         // =========================================================================
-        // 5. GENERACIÓ ALEATÒRIA D'EXERCICIS (SALT MÀXIM 1 OCTAVA = 12 SEMITONS)
+        // 5. GENERACIÓ ALEATÒRIA D'EXERCICIS (SENSE LÍMIT D'INTERVALS)
         // =========================================================================
+        // Graus diatònics: Do-Re-Mi-Fa-Sol-La-Si, incloent el pas Si-Do
+        // entre octaves. Les alteracions conserven el grau de la seva nota escrita.
+        function diatonicDegree(note) {
+            const letters = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 };
+            return note.octave * 7 + letters[note.id.charAt(0)];
+        }
+        function hasSelectedStepwisePair() {
+            const pool = [...selectedNotes].map(id => NOTE_MAP[id]).filter(Boolean);
+            return pool.some((n, i) => pool.some((m, j) => i !== j &&
+                Math.abs(diatonicDegree(n) - diatonicDegree(m)) === 1));
+        }
         function pickRandomNoteData(prevNote) {
             const pool = [...selectedNotes].map(id => NOTE_MAP[id]).filter(Boolean);
             if (pool.length === 0) return null;
-
+            const stepwise = Boolean(document.getElementById("stepwiseToggle")?.checked);
             const noRepeatActive = Boolean(document.getElementById("noRepeatToggle")?.checked);
             let candidates = pool;
-
-            if (prevNote) {
-                const prevMidi = getNoteMidi(prevNote);
-                const withinOctave = pool.filter(n => Math.abs(getNoteMidi(n) - prevMidi) <= 12);
-                candidates = withinOctave.length > 0 ? withinOctave : pool;
-
-                if (noRepeatActive) {
-                    const nonRepeatInOctave = candidates.filter(n => getNoteMidi(n) !== prevMidi);
-                    if (nonRepeatInOctave.length > 0) {
-                        candidates = nonRepeatInOctave;
-                    } else {
-                        // Alternativa segura si només hi ha seleccionades notes separades > 1 octava
-                        const nonRepeatAny = pool.filter(n => getNoteMidi(n) !== prevMidi);
-                        if (nonRepeatAny.length > 0) candidates = nonRepeatAny;
-                    }
+            if (stepwise) {
+                if (prevNote) {
+                    // Permet repetir exactament la nota anterior, excepte amb «Sense repetir».
+                    candidates = pool.filter(n => {
+                        const distance = Math.abs(diatonicDegree(n) - diatonicDegree(prevNote));
+                        if (distance === 1) return true;
+                        return distance === 0 && !noRepeatActive && getNoteMidi(n) === getNoteMidi(prevNote);
+                    });
+                } else {
+                    // Evita començar en una nota aïllada sense cap grau conjunt disponible.
+                    candidates = pool.filter(n => pool.some(m =>
+                        Math.abs(diatonicDegree(n) - diatonicDegree(m)) === 1));
                 }
+                if (candidates.length === 0) return null;
+            } else if (prevNote && noRepeatActive) {
+                const prevMidi = getNoteMidi(prevNote);
+                const different = pool.filter(n => getNoteMidi(n) !== prevMidi);
+                if (different.length > 0) candidates = different;
             }
-
             return candidates[Math.floor(Math.random() * candidates.length)];
         }
-
         /**
          * Aplica les regles d'alteracions accidentals dins de cada compàs:
          * - Només mostra ♯ o ♭ la primera vegada que l'alçada (mateixa línia/espai i octava)
@@ -2013,6 +2040,11 @@
         }
 
         function applySelectionChange() {
+            const stepwiseToggle = document.getElementById("stepwiseToggle");
+            if (stepwiseToggle?.checked && !hasSelectedStepwisePair()) {
+                stepwiseToggle.checked = false;
+                showModal("No hi ha graus conjunts", "La selecció actual no conté cap parella de graus consecutius. S'ha desactivat «Graus conjunts».");
+            }
             saveSelectedNotes();
             renderFretboard();
             resetGame(false);
@@ -4211,7 +4243,7 @@
             bp.Q.value = 2.6;
 
             gain.gain.setValueAtTime(0.001, now);
-            gain.gain.linearRampToValueAtTime(isStrong ? 0.24 : 0.14, now + 0.002);
+            gain.gain.linearRampToValueAtTime(isStrong ? 0.40 : 0.24, now + 0.002);
             gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
 
             osc.connect(bp);
